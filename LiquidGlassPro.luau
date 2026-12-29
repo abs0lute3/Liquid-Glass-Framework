@@ -2562,7 +2562,7 @@ function FrostLayerBuilder.CreateNoiseLayers(
 				Constants.NoiseTexture.Seed + i * 1000 + j * 100
 			)
 			
-			local brightness = 0.95 + noiseValue * 0.1
+			local brightness = MathUtils.Clamp(0.95 + noiseValue * 0.1, 0, 1)
 			table.insert(colorKeypoints, ColorSequenceKeypoint.new(
 				position,
 				Color3.new(brightness, brightness, brightness)
