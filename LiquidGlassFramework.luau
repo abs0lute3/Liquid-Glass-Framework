@@ -1,0 +1,1901 @@
+--[[
+    Liquid Glass Framework
+    A window and tab UI framework for Roblox scripts, built on LiquidGlassPro.luau.
+
+    Usage (Roblox Studio):
+      1. Put LiquidGlassPro.luau and LiquidGlassFramework.luau in ReplicatedStorage as ModuleScripts.
+      2. In a LocalScript:
+           local Framework = require(game:GetService("ReplicatedStorage"):WaitForChild("LiquidGlassFramework"))
+           local Window = Framework:CreateWindow({ Title = "My Panel", Subtitle = "Demo" })
+           local Tab = Window:CreateTab("Main")
+           Tab:CreateButton({ Name = "Click me", Callback = function() print("hi") end })
+
+    Usage (executor):
+      local Framework = loadstring(game:HttpGet("https://raw.githubusercontent.com/abs0lute3/Liquid-Glass-Framework/main/LiquidGlassFramework.luau"))()
+
+    Framework API:
+      Framework:CreateWindow({ Title, Subtitle, Size, ToggleKey, Parent, OnClose }) -> Window
+      Framework:Notify({ Title, Text, Duration, Color }) -> Notification
+      Framework:GetFlag(name), Framework:SetFlag(name, value), Framework:GetFlags()
+      Framework.LiquidGlass -> the LiquidGlassPro library table
+      Framework.Version  -> "1.0.0"
+
+    Window methods:
+      Window:CreateTab(name) -> Tab
+      Window:SelectTab(tabOrName)
+      Window:SetVisible(visible), Window:Toggle(), Window:IsVisible()
+      Window:Destroy()
+
+    Tab methods:
+      Tab:CreateSection(title), Tab:CreateDivider()
+      Tab:CreateLabel(text), Tab:CreateParagraph({ Title, Content })
+      Tab:CreateButton({ Name, ButtonText, Callback })
+      Tab:CreateToggle({ Name, Default, Flag, Callback })
+      Tab:CreateSlider({ Name, Min, Max, Default, Step, Suffix, Flag, Callback })
+      Tab:CreateDropdown({ Name, Options, Default, Multi, Flag, Callback })
+      Tab:CreateInput({ Name, Placeholder, Default, Flag, Callback })
+      Tab:CreateKeybind({ Name, Default, Flag, Callback })
+      Tab:Select()
+
+    Controls return an object with :Destroy(). Toggle, slider, dropdown, input and
+    keybind also have :Get() and :Set(value, silent?). Labels use :SetText, paragraphs use :Set.
+]]
+
+--// 1. Load LiquidGlassPro ------------------------------------------------------
+
+local LIBRARY_URL = "https://raw.githubusercontent.com/abs0lute3/Liquid-Glass-Framework/main/LiquidGlassPro.luau"
+
+local LiquidGlass = (function()
+	-- Roblox Studio: a ModuleScript in ReplicatedStorage.
+	local ok, replicatedStorage = pcall(function()
+		return game:GetService("ReplicatedStorage")
+	end)
+	if ok and replicatedStorage then
+		local module = replicatedStorage:FindFirstChild("LiquidGlassPro")
+		if module and module:IsA("ModuleScript") then
+			local loaded, result = pcall(require, module)
+			if loaded and type(result) == "table" then
+				return result
+			end
+		end
+	end
+
+	-- Roblox Studio: a ModuleScript next to this one.
+	local siblingOk, sibling = pcall(function()
+		return script.Parent:FindFirstChild("LiquidGlassPro")
+	end)
+	if siblingOk and sibling and sibling:IsA("ModuleScript") then
+		local loaded, result = pcall(require, sibling)
+		if loaded and type(result) == "table" then
+			return result
+		end
+	end
+
+	-- Executor: load LiquidGlassPro.luau from disk or from GitHub.
+	local compile = loadstring or load
+	if compile then
+		local readOk, read = pcall(function()
+			return readfile
+		end)
+		if readOk and type(read) == "function" then
+			local fileOk, source = pcall(read, "LiquidGlassPro.luau")
+			if fileOk and type(source) == "string" then
+				local loaded, result = pcall(function()
+					return compile(source)()
+				end)
+				if loaded and type(result) == "table" then
+					return result
+				end
+			end
+		end
+
+		local fetchOk, source = pcall(function()
+			return game:HttpGet(LIBRARY_URL)
+		end)
+		if fetchOk and type(source) == "string" then
+			local loaded, result = pcall(function()
+				return compile(source)()
+			end)
+			if loaded and type(result) == "table" then
+				return result
+			end
+		end
+	end
+
+	error("[LiquidGlassFramework] LiquidGlassPro not found. In Studio, add LiquidGlassPro.luau to ReplicatedStorage as a ModuleScript. In an executor, run LiquidGlassFramework.luau from the folder that holds LiquidGlassPro.luau.")
+end)()
+
+local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+
+--// 2. Shared state and helpers -------------------------------------------------
+
+local Framework = {}
+Framework.Version = "1.0.0"
+Framework.LiquidGlass = LiquidGlass
+
+local COLORS = {
+	Text = Color3.fromRGB(255, 255, 255),
+	Label = Color3.fromRGB(235, 240, 250),
+	TextSoft = Color3.fromRGB(190, 206, 232),
+	TextMuted = Color3.fromRGB(152, 170, 200),
+	TabIdle = Color3.fromRGB(200, 214, 236),
+	AccentBlue = Color3.fromRGB(150, 200, 255),
+	AccentPurple = Color3.fromRGB(190, 175, 255),
+	AccentPink = Color3.fromRGB(255, 182, 214),
+	AccentGreen = Color3.fromRGB(120, 230, 190),
+	Selected = Color3.fromRGB(135, 235, 175),
+}
+
+local NO_SHADOW = { Enabled = false }
+
+local STATIC_INTERACTION = {
+	Enabled = false,
+	HoverScale = 1,
+	PressScale = 1,
+	ElasticEnabled = false,
+	ElasticFollow = false,
+	FollowIntensity = 0,
+	ContentFollowIntensity = 0,
+}
+local CONTROL_INTERACTION = { HoverScale = 1.03, PressScale = 0.97, ElasticEnabled = false }
+local TUNED_INTERACTION = { HoverScale = 1.02, PressScale = 0.98, ElasticEnabled = false }
+
+local flags = {}
+local flagControls = {}
+local windows = {}
+local activeDropdown = nil
+local listeningKeybind = nil
+local globalInputConnected = false
+local frameworkScreen = nil
+local notificationArea = nil
+local notificationOrder = 0
+
+local function create(className, properties)
+	local instance = Instance.new(className)
+	for key, value in pairs(properties or {}) do
+		instance[key] = value
+	end
+	return instance
+end
+
+local function getScreenGui()
+	if frameworkScreen and frameworkScreen.Parent then
+		return frameworkScreen
+	end
+	local screenGui = create("ScreenGui", {
+		Name = "LiquidGlassFramework",
+		ResetOnSpawn = false,
+		IgnoreGuiInset = true,
+		ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+		DisplayOrder = 10,
+		Parent = playerGui,
+	})
+	frameworkScreen = screenGui
+	return screenGui
+end
+
+-- The library puts a click handler above the content of every glass element.
+-- Static glass (windows, popups, notifications) does not need clicks, so its
+-- handler is moved below the content and turned off. That lets real controls
+-- live inside the glass without being blocked.
+local function disableElementInput(element)
+	local frame = element:GetFrame()
+	local handler = frame:FindFirstChild("InputHandler")
+	if handler then
+		handler.Active = false
+		handler.ZIndex = 1
+	end
+end
+
+local function createStaticPanel(config)
+	config.Interaction = STATIC_INTERACTION
+	local element = LiquidGlass.new(config)
+	disableElementInput(element)
+	return element
+end
+
+-- Build a static glass piece from a LiquidGlassPro preset (Toolbar, Panel, ...)
+-- with layout overrides, so the framework uses the same pieces as the Pro demo.
+local function createPresetPanel(preset, overrides)
+	local config = table.clone(preset)
+	for key, value in pairs(overrides) do
+		config[key] = value
+	end
+	return createStaticPanel(config)
+end
+
+local function trimNumber(value, decimals)
+	local mult = 10 ^ decimals
+	return math.floor(value * mult + 0.5) / mult
+end
+
+local function findLabel(element, labelName)
+	return element:GetContentFrame():FindFirstChild(labelName)
+end
+
+local function pointerFromInput(input)
+	if input.UserInputType == Enum.UserInputType.Touch then
+		return Vector2.new(input.Position.X, input.Position.Y)
+	end
+	return UserInputService:GetMouseLocation()
+end
+
+local function pointInFrame(frame, point)
+	local position = frame.AbsolutePosition
+	local size = frame.AbsoluteSize
+	return point.X >= position.X and point.X <= position.X + size.X and point.Y >= position.Y and point.Y <= position.Y + size.Y
+end
+
+-- One global input connection for the whole framework: keybind capture, closing
+-- an open dropdown on an outside press, and window toggle keys.
+local function ensureGlobalInput()
+	if globalInputConnected then
+		return
+	end
+	globalInputConnected = true
+	UserInputService.InputBegan:Connect(function(input, gameProcessed)
+		if listeningKeybind then
+			if input.UserInputType == Enum.UserInputType.Keyboard then
+				if listeningKeybind.HandleKey then
+					listeningKeybind.HandleKey(input.KeyCode)
+				end
+			elseif input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.MouseButton2 then
+				if listeningKeybind.Cancel then
+					listeningKeybind.Cancel()
+				end
+			end
+			return
+		end
+		if activeDropdown and activeDropdown.onPress then
+			local inputType = input.UserInputType
+			if inputType == Enum.UserInputType.MouseButton1 or inputType == Enum.UserInputType.Touch then
+				activeDropdown.onPress(input)
+			end
+		end
+		if gameProcessed then
+			return
+		end
+		if input.UserInputType == Enum.UserInputType.Keyboard then
+			for _, window in ipairs(windows) do
+				if not window._destroyed and window.ToggleKey and input.KeyCode == window.ToggleKey then
+					window:Toggle()
+				end
+			end
+		end
+	end)
+end
+
+--// 3. Notifications ------------------------------------------------------------
+
+function Framework.Notify(self, options)
+	if self ~= Framework then
+		options = self
+	end
+	options = options or {}
+
+	local screenGui = getScreenGui()
+	if not notificationArea or not notificationArea.Parent then
+		notificationArea = create("Frame", {
+			Name = "Notifications",
+			AnchorPoint = Vector2.new(1, 0),
+			Position = UDim2.new(1, -16, 0, 16),
+			Size = UDim2.fromOffset(320, 10),
+			AutomaticSize = Enum.AutomaticSize.Y,
+			BackgroundTransparency = 1,
+			ZIndex = 100,
+			Parent = screenGui,
+		})
+		create("UIListLayout", {
+			FillDirection = Enum.FillDirection.Vertical,
+			HorizontalAlignment = Enum.HorizontalAlignment.Right,
+			VerticalAlignment = Enum.VerticalAlignment.Top,
+			SortOrder = Enum.SortOrder.LayoutOrder,
+			Padding = UDim.new(0, 8),
+		}).Parent = notificationArea
+	end
+
+	local title = tostring(options.Title or "Notification")
+	local text = tostring(options.Text or options.Content or "")
+	local duration = tonumber(options.Duration) or 4
+
+	notificationOrder += 1
+	local card = createStaticPanel({
+		Name = "Notification",
+		Parent = notificationArea,
+		Size = UDim2.fromOffset(320, 78),
+		Position = UDim2.fromOffset(0, 0),
+		AnchorPoint = Vector2.zero,
+		ZIndex = 100,
+		CornerRadius = 18,
+		Frost = {
+			Intensity = 0.72,
+			Tint = options.Color or Color3.fromRGB(220, 230, 255),
+			TintOpacity = 0.14,
+			NoiseOpacity = 0.02,
+		},
+		Chromatic = { Enabled = false },
+		Shadow = NO_SHADOW,
+	})
+	card:GetFrame().LayoutOrder = notificationOrder
+
+	local content = create("Frame", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1 })
+	create("TextLabel", {
+		Position = UDim2.fromOffset(0, 0),
+		Size = UDim2.new(1, 0, 0, 20),
+		BackgroundTransparency = 1,
+		Font = Enum.Font.GothamBold,
+		Text = title,
+		TextColor3 = COLORS.Text,
+		TextSize = 15,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		Parent = content,
+	})
+	create("TextLabel", {
+		Position = UDim2.fromOffset(0, 22),
+		Size = UDim2.new(1, 0, 1, -22),
+		BackgroundTransparency = 1,
+		Font = Enum.Font.Gotham,
+		Text = text,
+		TextColor3 = COLORS.TextSoft,
+		TextSize = 13,
+		TextWrapped = true,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextYAlignment = Enum.TextYAlignment.Top,
+		Parent = content,
+	})
+	card:SetContent(content)
+
+	local notification = { Element = card, Closed = false }
+	function notification:Close()
+		if self.Closed then
+			return
+		end
+		self.Closed = true
+		card:Destroy()
+		if options.OnClose then
+			pcall(options.OnClose)
+		end
+	end
+
+	if duration > 0 then
+		task.delay(duration, function()
+			if not notification.Closed then
+				notification:Close()
+			end
+		end)
+	end
+
+	return notification
+end
+
+--// 4. Flags --------------------------------------------------------------------
+
+function Framework.GetFlag(self, name)
+	if self ~= Framework then
+		name = self
+	end
+	return flags[name]
+end
+
+function Framework.SetFlag(self, name, value)
+	if self ~= Framework then
+		value = name
+		name = self
+	end
+	local control = flagControls[name]
+	if control and control.Set then
+		control:Set(value, false)
+	else
+		flags[name] = value
+	end
+end
+
+function Framework.GetFlags(self)
+	local copy = {}
+	for key, value in pairs(flags) do
+		copy[key] = value
+	end
+	return copy
+end
+
+--// 5. Windows ------------------------------------------------------------------
+
+function Framework.CreateWindow(self, options)
+	if self ~= Framework then
+		options = self
+	end
+	options = options or {}
+	ensureGlobalInput()
+
+	local title = tostring(options.Title or "Liquid Glass")
+	local subtitle = if options.Subtitle ~= nil then tostring(options.Subtitle) else ""
+
+	local width, height = 720, 470
+	local size = options.Size
+	if size ~= nil and typeof(size) == "Vector2" then
+		if size.X >= 400 and size.Y >= 300 then
+			width, height = size.X, size.Y
+		end
+	end
+
+	local toggleKey = Enum.KeyCode.RightShift
+	if options.ToggleKey ~= nil then
+		toggleKey = options.ToggleKey
+	end
+
+	local parentGui = options.Parent or getScreenGui()
+
+	-- The scaler keeps the window at a fixed design size and scales it to fit any screen.
+	local scaler = create("Frame", {
+		Name = "Window_" .. title,
+		Size = UDim2.fromOffset(width, height),
+		Position = UDim2.new(0.5, 0, 0.5, 0),
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		BackgroundTransparency = 1,
+		ZIndex = 1,
+		Parent = parentGui,
+	})
+	local scalerScale = create("UIScale", { Scale = 1 })
+	scalerScale.Parent = scaler
+
+	local scale = 1
+	local function updateScale()
+		local camera = workspace.CurrentCamera
+		local viewport = if camera then camera.ViewportSize else Vector2.new(1280, 720)
+		local fit = math.min(viewport.X / (width + 48), viewport.Y / (height + 48))
+		scale = math.clamp(fit, 0.35, 1.15)
+		scalerScale.Scale = scale
+	end
+	updateScale()
+
+	local window = {}
+	window.Name = title
+	window.Title = title
+	window.ToggleKey = toggleKey
+	window._visible = true
+	window._destroyed = false
+	window._tabs = {}
+	window._currentTab = nil
+	window._elements = {}
+	window._controls = {}
+	window._connections = {}
+	table.insert(windows, window)
+
+	local function trackElement(element)
+		table.insert(window._elements, element)
+		return element
+	end
+
+	local function trackControl(control)
+		table.insert(window._controls, control)
+		return control
+	end
+
+	local function addConnection(connection)
+		table.insert(window._connections, connection)
+		return connection
+	end
+
+	local camera = workspace.CurrentCamera
+	if camera then
+		addConnection(camera:GetPropertyChangedSignal("ViewportSize"):Connect(updateScale))
+	end
+
+	-- Header: one glass toolbar built from the Pro Toolbar preset, like the
+	-- toolbar in the Pro demo. It holds the title, subtitle, and close button.
+	-- The drag handle sits over the whole header, including the glass rim.
+	local headerElement = createPresetPanel(LiquidGlass.Presets.Toolbar, {
+		Name = "WindowHeader",
+		Parent = scaler,
+		Size = UDim2.fromOffset(width, 60),
+		Position = UDim2.fromOffset(0, 0),
+		AnchorPoint = Vector2.zero,
+		ZIndex = 1,
+		Shadow = NO_SHADOW,
+	})
+	trackElement(headerElement)
+	local headerShell = create("Frame", {
+		Name = "HeaderShell",
+		Size = UDim2.fromScale(1, 1),
+		BackgroundTransparency = 1,
+		ZIndex = 90,
+		Parent = headerElement:GetFrame(),
+	})
+	local dragHandle = create("TextButton", {
+		Name = "DragHandle",
+		Size = UDim2.fromScale(1, 1),
+		BackgroundTransparency = 1,
+		Text = "",
+		AutoButtonColor = false,
+		ZIndex = 90,
+		Parent = headerShell,
+	})
+	local header = create("Frame", {
+		Name = "Header",
+		Size = UDim2.fromScale(1, 1),
+		BackgroundTransparency = 1,
+		Parent = headerElement:GetContentFrame(),
+	})
+	local titleLabel = create("TextLabel", {
+		Name = "Title",
+		Position = UDim2.fromOffset(0, 0),
+		Size = UDim2.new(1, -44, 0, 24),
+		BackgroundTransparency = 1,
+		Font = Enum.Font.GothamBold,
+		Text = title,
+		TextColor3 = COLORS.Text,
+		TextSize = 20,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		ZIndex = 2,
+		Parent = header,
+	})
+	if subtitle ~= "" then
+		create("TextLabel", {
+			Name = "Subtitle",
+			Position = UDim2.fromOffset(0, 23),
+			Size = UDim2.new(1, -44, 0, 18),
+			BackgroundTransparency = 1,
+			Font = Enum.Font.Gotham,
+			Text = subtitle,
+			TextColor3 = COLORS.TextSoft,
+			TextSize = 12,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			TextTruncate = Enum.TextTruncate.AtEnd,
+			ZIndex = 2,
+			Parent = header,
+		})
+	else
+		-- No subtitle: center the title vertically in the header.
+		titleLabel.Size = UDim2.new(1, -44, 1, 0)
+		titleLabel.TextYAlignment = Enum.TextYAlignment.Center
+	end
+
+	local closeButton
+	closeButton = LiquidGlass.CreateButton("X", function()
+		window:Destroy()
+	end, {
+		Name = "CloseButton",
+		Parent = header,
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(1, 0, 0, 5),
+		Size = UDim2.fromOffset(32, 32),
+		ZIndex = 5,
+		Frost = { TintColor = COLORS.AccentPink },
+		Shadow = NO_SHADOW,
+		Interaction = CONTROL_INTERACTION,
+	})
+	trackElement(closeButton)
+
+	-- Tab bar: one glass pill per tab, like the pills in the Pro demo.
+	local tabBar = create("Frame", {
+		Name = "Tabs",
+		Position = UDim2.fromOffset(0, 68),
+		Size = UDim2.new(1, 0, 0, 36),
+		BackgroundTransparency = 1,
+		Parent = scaler,
+	})
+	create("UIListLayout", {
+		FillDirection = Enum.FillDirection.Horizontal,
+		HorizontalAlignment = Enum.HorizontalAlignment.Left,
+		VerticalAlignment = Enum.VerticalAlignment.Center,
+		SortOrder = Enum.SortOrder.LayoutOrder,
+		Padding = UDim.new(0, 8),
+	}).Parent = tabBar
+
+	-- Pages: each tab page is a glass panel that holds its glass controls.
+	local pages = create("Frame", {
+		Name = "Pages",
+		Position = UDim2.fromOffset(0, 112),
+		Size = UDim2.new(1, 0, 1, -112),
+		BackgroundTransparency = 1,
+		Parent = scaler,
+	})
+
+	-- Window dragging ------------------------------------------------------------
+	local dragging = false
+	local dragTouch = false
+	local dragStartMouse = Vector2.zero
+	local dragStartOffset = Vector2.zero
+	dragHandle.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = true
+			dragTouch = input.UserInputType == Enum.UserInputType.Touch
+			dragStartMouse = pointerFromInput(input)
+			local current = scaler.Position
+			dragStartOffset = Vector2.new(current.X.Offset, current.Y.Offset)
+		end
+	end)
+	dragHandle.InputEnded:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = false
+		end
+	end)
+	-- End the drag on release anywhere, not only over the title bar.
+	addConnection(UserInputService.InputEnded:Connect(function(input)
+		if dragging and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then
+			dragging = false
+			dragTouch = false
+		end
+	end))
+	local function moveDrag(mousePosition)
+		if not dragging or scale <= 0 then
+			return
+		end
+		local delta = (mousePosition - dragStartMouse) / scale
+		scaler.Position = UDim2.new(0.5, dragStartOffset.X + delta.X, 0.5, dragStartOffset.Y + delta.Y)
+	end
+	addConnection(UserInputService.InputChanged:Connect(function(input)
+		if dragTouch then
+			return
+		end
+		if dragging and input.UserInputType == Enum.UserInputType.MouseMovement then
+			moveDrag(UserInputService:GetMouseLocation())
+		end
+	end))
+	addConnection(UserInputService.TouchMoved:Connect(function(touch)
+		if dragging and dragTouch then
+			moveDrag(Vector2.new(touch.Position.X, touch.Position.Y))
+		end
+	end))
+
+	-- Tab selection ----------------------------------------------------------------
+	function window:SelectTab(target)
+		if type(target) == "string" then
+			for _, tab in ipairs(self._tabs) do
+				if tab.Name == target then
+					target = tab
+					break
+				end
+			end
+		end
+		if type(target) ~= "table" or not target._page then
+			return
+		end
+		for _, tab in ipairs(self._tabs) do
+			local active = tab == target
+			tab._page.Visible = active
+			tab._panel:SetVisible(active)
+			tab._indicator.BackgroundTransparency = if active then 0 else 1
+			tab._label.TextColor3 = if active then COLORS.Text else COLORS.TabIdle
+			tab._label.Font = if active then Enum.Font.GothamBold else Enum.Font.GothamMedium
+		end
+		self._currentTab = target
+		if activeDropdown and activeDropdown.window == self then
+			activeDropdown.close()
+		end
+	end
+
+	-- Keep the tab pills inside the window. Pills use their natural width when the
+	-- row fits, and shrink with truncated text when it does not.
+	local function layoutTabBar()
+		local count = #window._tabs
+		if count == 0 then
+			return
+		end
+		local total = 0
+		for _, entry in ipairs(window._tabs) do
+			total += entry._pillWidth
+		end
+		local available = width - 8 * (count - 1)
+		local fitAll = total > available
+		local equalWidth = math.max(20, math.floor(available / count))
+		for _, entry in ipairs(window._tabs) do
+			local targetWidth = if fitAll then math.min(entry._pillWidth, equalWidth) else entry._pillWidth
+			entry._pill:SetProperty("Size", UDim2.fromOffset(targetWidth, 36))
+		end
+	end
+
+	-- Tab creation -------------------------------------------------------------------
+	function window:CreateTab(tabName)
+		tabName = tostring(tabName or "Tab")
+		local tab = {
+			Name = tabName,
+			Window = window,
+		}
+
+		-- Tab pill in the tab bar
+		local pillWidth = math.clamp(46 + #tabName * 8, 92, 220)
+		local tabButton = LiquidGlass.CreatePill(tabName, {
+			Name = "Tab_" .. tabName,
+			Parent = tabBar,
+			AnchorPoint = Vector2.zero,
+			Position = UDim2.fromOffset(0, 0),
+			Size = UDim2.fromOffset(pillWidth, 36),
+			Frost = { TintColor = COLORS.AccentBlue },
+			Shadow = NO_SHADOW,
+			Interaction = TUNED_INTERACTION,
+			onClick = function()
+				window:SelectTab(tab)
+			end,
+		})
+		trackElement(tabButton)
+		tabButton:GetFrame().LayoutOrder = #self._tabs + 1
+		tab._pill = tabButton
+		tab._pillWidth = pillWidth
+
+		local tabContent = create("Frame", { Name = "TabContent", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1 })
+		local indicator = create("Frame", {
+			Name = "Indicator",
+			AnchorPoint = Vector2.new(0.5, 1),
+			Position = UDim2.new(0.5, 0, 1, 0),
+			Size = UDim2.fromOffset(26, 3),
+			BackgroundColor3 = COLORS.Text,
+			BackgroundTransparency = 1,
+			BorderSizePixel = 0,
+			Parent = tabContent,
+		})
+		create("UICorner", { CornerRadius = UDim.new(1, 0) }).Parent = indicator
+
+		local tabLabel = create("TextLabel", {
+			Name = "TabLabel",
+			Size = UDim2.fromScale(1, 1),
+			BackgroundTransparency = 1,
+			Font = Enum.Font.GothamMedium,
+			Text = tabName,
+			TextColor3 = COLORS.TabIdle,
+			TextSize = 14,
+			TextXAlignment = Enum.TextXAlignment.Center,
+			TextTruncate = Enum.TextTruncate.AtEnd,
+			Parent = tabContent,
+		})
+		tabButton:SetContent(tabContent)
+
+		-- Page panel built from the Pro Panel preset, like the panels and cards in the demo
+		local pagePanel = createPresetPanel(LiquidGlass.Presets.Panel, {
+			Name = "PagePanel_" .. tabName,
+			Parent = pages,
+			Size = UDim2.fromScale(1, 1),
+			Position = UDim2.fromOffset(0, 0),
+			AnchorPoint = Vector2.zero,
+			ZIndex = 1,
+			Shadow = NO_SHADOW,
+		})
+		trackElement(pagePanel)
+		pagePanel:GetFrame().Visible = false
+
+		-- Scrollable page for the tab content
+		local page = create("ScrollingFrame", {
+			Name = "Page_" .. tabName,
+			Size = UDim2.fromScale(1, 1),
+			BackgroundTransparency = 1,
+			BorderSizePixel = 0,
+			CanvasSize = UDim2.new(0, 0, 0, 0),
+			AutomaticCanvasSize = Enum.AutomaticSize.Y,
+			ScrollingDirection = Enum.ScrollingDirection.Y,
+			ScrollBarThickness = 3,
+			ScrollBarImageColor3 = COLORS.Text,
+			ScrollBarImageTransparency = 0.5,
+			ClipsDescendants = true,
+			Visible = false,
+			Parent = pagePanel:GetContentFrame(),
+		})
+		local pageContent = create("Frame", {
+			Name = "Content",
+			Size = UDim2.new(1, -6, 0, 0),
+			AutomaticSize = Enum.AutomaticSize.Y,
+			BackgroundTransparency = 1,
+			Parent = page,
+		})
+		create("UIListLayout", {
+			FillDirection = Enum.FillDirection.Vertical,
+			HorizontalAlignment = Enum.HorizontalAlignment.Left,
+			VerticalAlignment = Enum.VerticalAlignment.Top,
+			SortOrder = Enum.SortOrder.LayoutOrder,
+			Padding = UDim.new(0, 8),
+		}).Parent = pageContent
+		create("UIPadding", { PaddingBottom = UDim.new(0, 12) }).Parent = pageContent
+
+		tab._page = page
+		tab._panel = pagePanel
+		tab._pageContent = pageContent
+		tab._indicator = indicator
+		tab._label = tabLabel
+		tab._rowIndex = 0
+
+		local function nextOrder()
+			tab._rowIndex += 1
+			return tab._rowIndex
+		end
+
+		local function addRow(height, rowName)
+			return create("Frame", {
+				Name = rowName or "Row",
+				LayoutOrder = nextOrder(),
+				Size = UDim2.new(1, 0, 0, height),
+				BackgroundTransparency = 1,
+				Parent = pageContent,
+			})
+		end
+
+		local function addRowLabel(row, text)
+			return create("TextLabel", {
+				Name = "Label",
+				Position = UDim2.fromOffset(0, 0),
+				Size = UDim2.new(1, -244, 1, 0),
+				BackgroundTransparency = 1,
+				Font = Enum.Font.GothamMedium,
+				Text = text,
+				TextColor3 = COLORS.Label,
+				TextSize = 15,
+				TextXAlignment = Enum.TextXAlignment.Left,
+				TextYAlignment = Enum.TextYAlignment.Center,
+				TextTruncate = Enum.TextTruncate.AtEnd,
+				Parent = row,
+			})
+		end
+
+		local RIGHT_ANCHOR = Vector2.new(1, 0.5)
+		local RIGHT_POSITION = UDim2.new(1, 0, 0.5, 0)
+
+		function tab:Select()
+			window:SelectTab(tab)
+		end
+
+		-- Section / Divider / Label / Paragraph ----------------------------------------
+		function tab:CreateSection(sectionTitle)
+			local row = addRow(34, "SectionRow")
+			create("TextLabel", {
+				Position = UDim2.fromOffset(0, 0),
+				Size = UDim2.new(1, 0, 1, -4),
+				BackgroundTransparency = 1,
+				Font = Enum.Font.GothamBold,
+				Text = tostring(sectionTitle or "Section"),
+				TextColor3 = COLORS.Text,
+				TextSize = 17,
+				TextXAlignment = Enum.TextXAlignment.Left,
+				TextYAlignment = Enum.TextYAlignment.Bottom,
+				TextTruncate = Enum.TextTruncate.AtEnd,
+				Parent = row,
+			})
+			create("Frame", {
+				Position = UDim2.new(0, 0, 1, -1),
+				Size = UDim2.new(1, 0, 0, 1),
+				BackgroundColor3 = COLORS.Text,
+				BackgroundTransparency = 0.65,
+				BorderSizePixel = 0,
+				Parent = row,
+			})
+			local control = {}
+			function control:Destroy()
+				row:Destroy()
+			end
+			return trackControl(control)
+		end
+
+		function tab:CreateDivider()
+			local row = addRow(9, "DividerRow")
+			create("Frame", {
+				AnchorPoint = Vector2.new(0, 0.5),
+				Position = UDim2.new(0, 0, 0.5, 0),
+				Size = UDim2.new(1, 0, 0, 1),
+				BackgroundColor3 = COLORS.Text,
+				BackgroundTransparency = 0.75,
+				BorderSizePixel = 0,
+				Parent = row,
+			})
+			local control = {}
+			function control:Destroy()
+				row:Destroy()
+			end
+			return trackControl(control)
+		end
+
+		function tab:CreateLabel(text)
+			local row = addRow(24, "LabelRow")
+			local label = create("TextLabel", {
+				Size = UDim2.new(1, 0, 1, 0),
+				BackgroundTransparency = 1,
+				Font = Enum.Font.Gotham,
+				Text = tostring(text or ""),
+				TextColor3 = COLORS.Label,
+				TextSize = 14,
+				TextXAlignment = Enum.TextXAlignment.Left,
+				TextTruncate = Enum.TextTruncate.AtEnd,
+				Parent = row,
+			})
+			local control = {}
+			function control:SetText(newText)
+				label.Text = tostring(newText or "")
+			end
+			function control:Destroy()
+				row:Destroy()
+			end
+			return trackControl(control)
+		end
+
+		function tab:CreateParagraph(config)
+			config = config or {}
+			local row = addRow(64, "ParagraphRow")
+			local titleLabel = create("TextLabel", {
+				Position = UDim2.fromOffset(0, 0),
+				Size = UDim2.new(1, 0, 0, 20),
+				BackgroundTransparency = 1,
+				Font = Enum.Font.GothamBold,
+				Text = tostring(config.Title or ""),
+				TextColor3 = COLORS.Text,
+				TextSize = 15,
+				TextXAlignment = Enum.TextXAlignment.Left,
+				TextTruncate = Enum.TextTruncate.AtEnd,
+				Parent = row,
+			})
+			local contentLabel = create("TextLabel", {
+				Position = UDim2.fromOffset(0, 22),
+				Size = UDim2.new(1, 0, 0, 40),
+				BackgroundTransparency = 1,
+				Font = Enum.Font.Gotham,
+				Text = tostring(config.Content or ""),
+				TextColor3 = COLORS.TextSoft,
+				TextSize = 13,
+				TextWrapped = true,
+				TextXAlignment = Enum.TextXAlignment.Left,
+				TextYAlignment = Enum.TextYAlignment.Top,
+				Parent = row,
+			})
+			local control = {}
+			function control:Set(newConfig)
+				newConfig = newConfig or {}
+				if newConfig.Title ~= nil then
+					titleLabel.Text = tostring(newConfig.Title)
+				end
+				if newConfig.Content ~= nil then
+					contentLabel.Text = tostring(newConfig.Content)
+				end
+			end
+			function control:Destroy()
+				row:Destroy()
+			end
+			return trackControl(control)
+		end
+
+		-- Button ----------------------------------------------------------------------
+		function tab:CreateButton(config)
+			config = config or {}
+			local name = tostring(config.Name or "Button")
+			local row = addRow(46, "ButtonRow")
+			addRowLabel(row, name)
+			local element = LiquidGlass.CreateButton(tostring(config.ButtonText or "Run"), function()
+				if config.Callback then
+					config.Callback()
+				end
+			end, {
+				Name = "Button_" .. name,
+				Parent = row,
+				AnchorPoint = RIGHT_ANCHOR,
+				Position = RIGHT_POSITION,
+				Size = UDim2.fromOffset(110, 36),
+				Frost = { TintColor = COLORS.AccentBlue },
+				Shadow = NO_SHADOW,
+				Interaction = CONTROL_INTERACTION,
+			})
+			trackElement(element)
+			local control = {}
+			function control:Destroy()
+				element:Destroy()
+				row:Destroy()
+			end
+			return trackControl(control)
+		end
+
+		-- Toggle ----------------------------------------------------------------------
+		function tab:CreateToggle(config)
+			config = config or {}
+			local name = tostring(config.Name or "Toggle")
+			local flag = config.Flag
+			local state = config.Default == true
+			local row = addRow(46, "ToggleRow")
+			addRowLabel(row, name)
+
+			local control
+			local toggle = LiquidGlass.new({
+				Name = "Toggle_" .. name,
+				Parent = row,
+				AnchorPoint = RIGHT_ANCHOR,
+				Position = RIGHT_POSITION,
+				Size = UDim2.fromOffset(76, 36),
+				CornerRadius = 18,
+				Frost = { Intensity = 0.85, Tint = Color3.fromRGB(225, 238, 255), TintOpacity = 0.22, NoiseOpacity = 0.015 },
+				Chromatic = { Enabled = false },
+				Shadow = NO_SHADOW,
+				Interaction = { HoverScale = 1.04, PressScale = 0.96, ElasticEnabled = false },
+				onClick = function()
+					control:Set(not state, false)
+				end,
+			})
+			trackElement(toggle)
+
+			local toggleContent = create("Frame", { Name = "ToggleContent", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1 })
+			local knob = create("Frame", {
+				Name = "Knob",
+				Position = UDim2.fromOffset(0, 1),
+				Size = UDim2.fromOffset(18, 18),
+				BackgroundColor3 = Color3.fromRGB(240, 245, 255),
+				BorderSizePixel = 0,
+				Parent = toggleContent,
+			})
+			create("UICorner", { CornerRadius = UDim.new(1, 0) }).Parent = knob
+			local stateLabel = create("TextLabel", {
+				Name = "State",
+				Position = UDim2.fromOffset(26, 3),
+				Size = UDim2.fromOffset(24, 14),
+				BackgroundTransparency = 1,
+				Font = Enum.Font.GothamBold,
+				Text = "Off",
+				TextColor3 = COLORS.Label,
+				TextSize = 10,
+				TextXAlignment = Enum.TextXAlignment.Center,
+				Parent = toggleContent,
+			})
+			toggle:SetContent(toggleContent)
+
+			local function applyVisual(animate)
+				local targetPosition = if state then UDim2.fromOffset(34, 1) else UDim2.fromOffset(0, 1)
+				local targetColor = if state then COLORS.Selected else Color3.fromRGB(240, 245, 255)
+				stateLabel.Text = if state then "On" else "Off"
+				stateLabel.Position = if state then UDim2.fromOffset(2, 3) else UDim2.fromOffset(26, 3)
+				if animate then
+					TweenService:Create(knob, TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+						Position = targetPosition,
+						BackgroundColor3 = targetColor,
+					}):Play()
+				else
+					knob.Position = targetPosition
+					knob.BackgroundColor3 = targetColor
+				end
+			end
+
+			control = {}
+			function control:Set(value, silent)
+				local newState = value == true
+				state = newState
+				applyVisual(true)
+				if flag then
+					flags[flag] = state
+				end
+				if not silent and config.Callback then
+					config.Callback(state)
+				end
+			end
+			function control:Get()
+				return state
+			end
+			function control:Destroy()
+				if flag and flagControls[flag] == control then
+					flagControls[flag] = nil
+				end
+				toggle:Destroy()
+				row:Destroy()
+			end
+
+			applyVisual(false)
+			if flag then
+				flags[flag] = state
+				flagControls[flag] = control
+			end
+			return trackControl(control)
+		end
+
+		-- Slider ----------------------------------------------------------------------
+		function tab:CreateSlider(config)
+			config = config or {}
+			local name = tostring(config.Name or "Slider")
+			local flag = config.Flag
+			local minValue = tonumber(config.Min) or 0
+			local maxValue = tonumber(config.Max) or 100
+			if maxValue <= minValue then
+				maxValue = minValue + 1
+			end
+			local step = tonumber(config.Step) or 1
+			if step <= 0 then
+				step = 1
+			end
+			local suffix = tostring(config.Suffix or "")
+			local decimals = 0
+			if step < 1 then
+				decimals = 1
+				if step < 0.1 then
+					decimals = 2
+				end
+			end
+
+			local function snap(input)
+				local clamped = math.clamp(tonumber(input) or minValue, minValue, maxValue)
+				local steps = math.floor((clamped - minValue) / step + 0.5)
+				return math.clamp(trimNumber(minValue + steps * step, decimals), minValue, maxValue)
+			end
+
+			local value = snap(config.Default or minValue)
+			local row = addRow(46, "SliderRow")
+			create("TextLabel", {
+				Name = "Label",
+				Position = UDim2.fromOffset(0, 0),
+				Size = UDim2.new(1, -304, 1, 0),
+				BackgroundTransparency = 1,
+				Font = Enum.Font.GothamMedium,
+				Text = name,
+				TextColor3 = COLORS.Label,
+				TextSize = 15,
+				TextXAlignment = Enum.TextXAlignment.Left,
+				TextYAlignment = Enum.TextYAlignment.Center,
+				TextTruncate = Enum.TextTruncate.AtEnd,
+				Parent = row,
+			})
+			local valueLabel = create("TextLabel", {
+				Name = "Value",
+				AnchorPoint = Vector2.new(1, 0.5),
+				Position = UDim2.new(1, -232, 0.5, 0),
+				Size = UDim2.fromOffset(60, 20),
+				BackgroundTransparency = 1,
+				Font = Enum.Font.GothamMedium,
+				Text = "",
+				TextColor3 = COLORS.AccentBlue,
+				TextSize = 13,
+				TextXAlignment = Enum.TextXAlignment.Right,
+				Parent = row,
+			})
+
+			local control
+			local slider = LiquidGlass.new({
+				Name = "Slider_" .. name,
+				Parent = row,
+				AnchorPoint = RIGHT_ANCHOR,
+				Position = RIGHT_POSITION,
+				Size = UDim2.fromOffset(220, 28),
+				CornerRadius = 14,
+				Frost = { Intensity = 0.8, Tint = Color3.fromRGB(190, 220, 255), TintOpacity = 0.18, NoiseOpacity = 0.02 },
+				Chromatic = { Enabled = false },
+				Shadow = NO_SHADOW,
+				Interaction = { HoverScale = 1.02, PressScale = 0.99, ElasticEnabled = false },
+			})
+			trackElement(slider)
+
+			local sliderContent = create("Frame", { Name = "SliderContent", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1 })
+			local fill = create("Frame", {
+				Name = "Fill",
+				AnchorPoint = Vector2.new(0, 0.5),
+				Position = UDim2.fromScale(0, 0.5),
+				Size = UDim2.new(0, 0, 0, 4),
+				BackgroundColor3 = COLORS.AccentBlue,
+				BackgroundTransparency = 0.1,
+				BorderSizePixel = 0,
+				Parent = sliderContent,
+			})
+			create("UICorner", { CornerRadius = UDim.new(1, 0) }).Parent = fill
+			local knob = create("Frame", {
+				Name = "Knob",
+				AnchorPoint = Vector2.new(0.5, 0.5),
+				Position = UDim2.fromScale(0, 0.5),
+				Size = UDim2.fromOffset(12, 12),
+				BackgroundColor3 = Color3.fromRGB(255, 255, 255),
+				BorderSizePixel = 0,
+				Parent = sliderContent,
+			})
+			create("UICorner", { CornerRadius = UDim.new(1, 0) }).Parent = knob
+			slider:SetContent(sliderContent)
+
+			local function formatValue()
+				if decimals == 0 then
+					return tostring(math.floor(value + 0.5)) .. suffix
+				end
+				return string.format("%." .. decimals .. "f", value) .. suffix
+			end
+
+			local function applyVisual()
+				local fraction = (value - minValue) / (maxValue - minValue)
+				knob.Position = UDim2.fromScale(fraction, 0.5)
+				fill.Size = UDim2.new(fraction, 0, 0, 4)
+				valueLabel.Text = formatValue()
+			end
+
+			local controlConnections = {}
+			control = {}
+			function control:Set(newValue, silent)
+				local snapped = snap(newValue)
+				if snapped == value then
+					return
+				end
+				value = snapped
+				applyVisual()
+				if flag then
+					flags[flag] = value
+				end
+				if not silent and config.Callback then
+					config.Callback(value)
+				end
+			end
+			function control:Get()
+				return value
+			end
+			function control:Destroy()
+				if flag and flagControls[flag] == control then
+					flagControls[flag] = nil
+				end
+				for _, connection in ipairs(controlConnections) do
+					if connection.Connected ~= false then
+						connection:Disconnect()
+					end
+				end
+				controlConnections = {}
+				slider:Destroy()
+				row:Destroy()
+			end
+
+			local dragging = false
+			local dragTouch = false
+			local function connectControl(connection)
+				table.insert(controlConnections, connection)
+				return connection
+			end
+			local function setFromX(xPosition)
+				local widthPixels = sliderContent.AbsoluteSize.X
+				if widthPixels <= 0 then
+					return
+				end
+				local fraction = math.clamp((xPosition - sliderContent.AbsolutePosition.X) / widthPixels, 0, 1)
+				control:Set(minValue + fraction * (maxValue - minValue), false)
+			end
+
+			local handler = slider:GetFrame():FindFirstChild("InputHandler")
+			if handler then
+				connectControl(handler.InputBegan:Connect(function(input)
+					if input.UserInputType == Enum.UserInputType.MouseButton1 then
+						dragging = true
+						dragTouch = false
+						setFromX(UserInputService:GetMouseLocation().X)
+					elseif input.UserInputType == Enum.UserInputType.Touch then
+						dragging = true
+						dragTouch = true
+						setFromX(input.Position.X)
+					end
+				end))
+				connectControl(handler.InputEnded:Connect(function(input)
+					if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+						dragging = false
+						dragTouch = false
+					end
+				end))
+			end
+			-- Drag tracking is global, so the drag keeps working and always ends when the pointer leaves the slider.
+			connectControl(UserInputService.InputChanged:Connect(function(input)
+				if dragging and not dragTouch and input.UserInputType == Enum.UserInputType.MouseMovement then
+					setFromX(UserInputService:GetMouseLocation().X)
+				end
+			end))
+			connectControl(UserInputService.TouchMoved:Connect(function(touch)
+				if dragging and dragTouch then
+					setFromX(touch.Position.X)
+				end
+			end))
+			connectControl(UserInputService.InputEnded:Connect(function(input)
+				if dragging and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then
+					dragging = false
+					dragTouch = false
+				end
+			end))
+
+			applyVisual()
+			if flag then
+				flags[flag] = value
+				flagControls[flag] = control
+			end
+			return trackControl(control)
+		end
+
+		-- Dropdown --------------------------------------------------------------------
+		function tab:CreateDropdown(config)
+			config = config or {}
+			local name = tostring(config.Name or "Dropdown")
+			local flag = config.Flag
+			local multi = config.Multi == true
+			local options = {}
+			for _, option in ipairs(config.Options or {}) do
+				options[#options + 1] = tostring(option)
+			end
+
+			local function optionExists(text)
+				for _, option in ipairs(options) do
+					if option == text then
+						return true
+					end
+				end
+				return false
+			end
+
+			local selected = nil
+			local selectedSet = {}
+			if multi then
+				local defaults = config.Default
+				if type(defaults) == "table" then
+					for _, entry in ipairs(defaults) do
+						local text = tostring(entry)
+						if optionExists(text) then
+							selectedSet[text] = true
+						end
+					end
+				elseif defaults ~= nil then
+					local text = tostring(defaults)
+					if optionExists(text) then
+						selectedSet[text] = true
+					end
+				end
+			else
+				local default = config.Default
+				if default ~= nil and optionExists(tostring(default)) then
+					selected = tostring(default)
+				elseif #options > 0 then
+					selected = options[1]
+				end
+			end
+
+			local row = addRow(46, "DropdownRow")
+			addRowLabel(row, name)
+
+			local control
+			local header = nil
+			local headerLabel = nil
+			local popup = nil
+			local optionRows = {}
+
+			local function displayText()
+				if multi then
+					local parts = {}
+					for _, option in ipairs(options) do
+						if selectedSet[option] then
+							parts[#parts + 1] = option
+						end
+					end
+					if #parts == 0 then
+						return "Select..."
+					end
+					return table.concat(parts, ", ")
+				end
+				return selected or "Select..."
+			end
+
+			local function closePopup()
+				if activeDropdown and activeDropdown.control == control then
+					activeDropdown = nil
+				end
+				if popup then
+					popup:Destroy()
+					popup = nil
+				end
+				optionRows = {}
+			end
+
+			local function refreshOptionLabels()
+				for _, entry in ipairs(optionRows) do
+					if entry.label then
+						local isSelected = if multi then selectedSet[entry.option] == true else selected == entry.option
+						entry.label.TextColor3 = if isSelected then COLORS.Selected else COLORS.Text
+					end
+				end
+			end
+
+			local function applySelection(silent)
+				if headerLabel then
+					headerLabel.Text = displayText()
+				end
+				refreshOptionLabels()
+				if flag then
+					flags[flag] = control:Get()
+				end
+				if not silent and config.Callback then
+					config.Callback(control:Get())
+				end
+			end
+
+			local function selectOption(option)
+				if multi then
+					if selectedSet[option] then
+						selectedSet[option] = nil
+					else
+						selectedSet[option] = true
+					end
+					applySelection(false)
+				else
+					if selected == option then
+						closePopup()
+						return
+					end
+					selected = option
+					applySelection(false)
+					closePopup()
+				end
+			end
+
+			local function buildPopup()
+				if activeDropdown then
+					activeDropdown.close()
+				end
+
+				local optionHeight = 32
+				local optionGap = 4
+				local popupWidth = 224
+				local contentHeight = #options * (optionHeight + optionGap) - optionGap
+				if contentHeight < 0 then
+					contentHeight = 0
+				end
+				local popupHeight = math.min(16 + contentHeight, 252)
+
+				local headerFrame = header:GetFrame()
+				local scaleNow = scalerScale.Scale
+				if scaleNow <= 0 then
+					scaleNow = 1
+				end
+				local headerX = (headerFrame.AbsolutePosition.X - scaler.AbsolutePosition.X) / scaleNow
+				local headerY = (headerFrame.AbsolutePosition.Y - scaler.AbsolutePosition.Y) / scaleNow
+				local headerW = headerFrame.AbsoluteSize.X / scaleNow
+				local headerH = headerFrame.AbsoluteSize.Y / scaleNow
+
+				local x = headerX + headerW - popupWidth
+				local y = headerY + headerH + 6
+				if y + popupHeight > height - 4 then
+					y = headerY - popupHeight - 6
+				end
+				x = math.clamp(x, 4, math.max(4, width - popupWidth - 4))
+				y = math.clamp(y, 4, math.max(4, height - popupHeight - 4))
+
+				popup = createStaticPanel({
+					Name = "DropdownPopup",
+					Parent = scaler,
+					Size = UDim2.fromOffset(popupWidth, popupHeight),
+					Position = UDim2.fromOffset(x, y),
+					AnchorPoint = Vector2.zero,
+					ZIndex = 50,
+					CornerRadius = 14,
+					Frost = { Intensity = 0.8, Tint = Color3.fromRGB(240, 244, 255), TintOpacity = 0.14, NoiseOpacity = 0.02 },
+					Chromatic = { Enabled = false },
+					Shadow = NO_SHADOW,
+				})
+
+				local popupContent = create("Frame", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1 })
+				local scroll = create("ScrollingFrame", {
+					Name = "Options",
+					Size = UDim2.fromScale(1, 1),
+					BackgroundTransparency = 1,
+					BorderSizePixel = 0,
+					CanvasSize = UDim2.new(0, 0, 0, 0),
+					AutomaticCanvasSize = Enum.AutomaticSize.Y,
+					ScrollingDirection = Enum.ScrollingDirection.Y,
+					ScrollBarThickness = 2,
+					ScrollBarImageColor3 = COLORS.Text,
+					ScrollBarImageTransparency = 0.5,
+					Parent = popupContent,
+				})
+				local list = create("Frame", {
+					Name = "List",
+					Size = UDim2.new(1, 0, 0, 0),
+					AutomaticSize = Enum.AutomaticSize.Y,
+					BackgroundTransparency = 1,
+					Parent = scroll,
+				})
+				create("UIListLayout", {
+					FillDirection = Enum.FillDirection.Vertical,
+					HorizontalAlignment = Enum.HorizontalAlignment.Left,
+					VerticalAlignment = Enum.VerticalAlignment.Top,
+					SortOrder = Enum.SortOrder.LayoutOrder,
+					Padding = UDim.new(0, optionGap),
+				}).Parent = list
+
+				for index, option in ipairs(options) do
+					local isSelected = if multi then selectedSet[option] == true else selected == option
+					local pill = LiquidGlass.CreatePill(option, {
+						Name = "Option_" .. option,
+						Parent = list,
+						AnchorPoint = Vector2.zero,
+						Position = UDim2.fromOffset(0, 0),
+						Size = UDim2.new(1, -4, 0, optionHeight),
+						Frost = { TintColor = Color3.fromRGB(140, 185, 255) },
+						Shadow = NO_SHADOW,
+						Interaction = TUNED_INTERACTION,
+						onClick = function()
+							selectOption(option)
+						end,
+					})
+					pill:GetFrame().LayoutOrder = index
+					local pillLabel = findLabel(pill, "PillLabel")
+					if pillLabel then
+						pillLabel.TextColor3 = if isSelected then COLORS.Selected else COLORS.Text
+						pillLabel.TextTruncate = Enum.TextTruncate.AtEnd
+					end
+					optionRows[index] = { pill = pill, label = pillLabel, option = option }
+				end
+				popup:SetContent(popupContent)
+				activeDropdown = {
+					control = control,
+					close = closePopup,
+					window = window,
+					onPress = function(input)
+						local point = pointerFromInput(input)
+						-- Presses inside the popup belong to its options. Presses on the
+						-- header toggle the popup through the header click.
+						if popup and pointInFrame(popup:GetFrame(), point) then
+							return
+						end
+						if header and pointInFrame(header:GetFrame(), point) then
+							return
+						end
+						closePopup()
+					end,
+				}
+			end
+
+			local function togglePopup()
+				if popup then
+					closePopup()
+				else
+					buildPopup()
+				end
+			end
+
+			header = LiquidGlass.CreateButton(displayText(), function()
+				togglePopup()
+			end, {
+				Name = "Dropdown_" .. name,
+				Parent = row,
+				AnchorPoint = RIGHT_ANCHOR,
+				Position = RIGHT_POSITION,
+				Size = UDim2.fromOffset(220, 40),
+				Frost = { TintColor = COLORS.AccentPurple },
+				Shadow = NO_SHADOW,
+				Interaction = CONTROL_INTERACTION,
+			})
+			trackElement(header)
+			headerLabel = findLabel(header, "ButtonLabel")
+			if headerLabel then
+				headerLabel.TextXAlignment = Enum.TextXAlignment.Left
+				headerLabel.TextTruncate = Enum.TextTruncate.AtEnd
+				headerLabel.TextSize = 14
+			end
+
+			control = {}
+			function control:Get()
+				if multi then
+					local parts = {}
+					for _, option in ipairs(options) do
+						if selectedSet[option] then
+							parts[#parts + 1] = option
+						end
+					end
+					return parts
+				end
+				return selected
+			end
+			function control:Set(value, silent)
+				if multi then
+					selectedSet = {}
+					if type(value) == "table" then
+						for _, entry in ipairs(value) do
+							local text = tostring(entry)
+							if optionExists(text) then
+								selectedSet[text] = true
+							end
+						end
+					elseif value ~= nil then
+						local text = tostring(value)
+						if optionExists(text) then
+							selectedSet[text] = true
+						end
+					end
+				else
+					local text = if value ~= nil then tostring(value) else nil
+					if text ~= nil and optionExists(text) then
+						selected = text
+					end
+				end
+				applySelection(silent)
+			end
+			function control:Destroy()
+				if activeDropdown and activeDropdown.control == control then
+					closePopup()
+				end
+				if flag and flagControls[flag] == control then
+					flagControls[flag] = nil
+				end
+				header:Destroy()
+				row:Destroy()
+			end
+
+			if flag then
+				flags[flag] = control:Get()
+				flagControls[flag] = control
+			end
+			return trackControl(control)
+		end
+
+		-- Input -----------------------------------------------------------------------
+		function tab:CreateInput(config)
+			config = config or {}
+			local name = tostring(config.Name or "Input")
+			local flag = config.Flag
+			local lastValue = tostring(config.Default or "")
+			local row = addRow(46, "InputRow")
+			addRowLabel(row, name)
+
+			local input = LiquidGlass.new({
+				Name = "Input_" .. name,
+				Parent = row,
+				AnchorPoint = RIGHT_ANCHOR,
+				Position = RIGHT_POSITION,
+				Size = UDim2.fromOffset(220, 40),
+				CornerRadius = 12,
+				Frost = { Intensity = 0.8, Tint = Color3.fromRGB(150, 200, 255), TintOpacity = 0.15, NoiseOpacity = 0.02 },
+				Chromatic = { Enabled = false },
+				Shadow = NO_SHADOW,
+				Interaction = { HoverScale = 1.02, PressScale = 1, ElasticEnabled = false },
+			})
+			trackElement(input)
+
+			local inputContent = create("Frame", { Name = "InputContent", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1 })
+			local box = create("TextBox", {
+				Name = "TextBox",
+				Size = UDim2.fromScale(1, 1),
+				BackgroundTransparency = 1,
+				Font = Enum.Font.Gotham,
+				Text = lastValue,
+				PlaceholderText = tostring(config.Placeholder or "Type here..."),
+				PlaceholderColor3 = COLORS.TextMuted,
+				TextColor3 = COLORS.Text,
+				TextSize = 14,
+				TextXAlignment = Enum.TextXAlignment.Left,
+				TextYAlignment = Enum.TextYAlignment.Center,
+				ClearTextOnFocus = false,
+				ClipsDescendants = true,
+				Parent = inputContent,
+			})
+			input:SetContent(inputContent)
+
+			local handler = input:GetFrame():FindFirstChild("InputHandler")
+			if handler then
+				handler.InputBegan:Connect(function(inputObject)
+					if inputObject.UserInputType == Enum.UserInputType.MouseButton1 or inputObject.UserInputType == Enum.UserInputType.Touch then
+						box:CaptureFocus()
+					end
+				end)
+			end
+
+			local control
+			local function commit()
+				local text = tostring(box.Text or "")
+				if text == lastValue then
+					return
+				end
+				lastValue = text
+				if flag then
+					flags[flag] = text
+				end
+				if config.Callback then
+					config.Callback(text)
+				end
+			end
+			box.FocusLost:Connect(function()
+				commit()
+			end)
+
+			control = {}
+			function control:Get()
+				return lastValue
+			end
+			function control:Set(text, silent)
+				text = tostring(text or "")
+				lastValue = text
+				box.Text = text
+				if flag then
+					flags[flag] = text
+				end
+				if not silent and config.Callback then
+					config.Callback(text)
+				end
+			end
+			function control:Destroy()
+				if flag and flagControls[flag] == control then
+					flagControls[flag] = nil
+				end
+				input:Destroy()
+				row:Destroy()
+			end
+
+			if flag then
+				flags[flag] = lastValue
+				flagControls[flag] = control
+			end
+			return trackControl(control)
+		end
+
+		-- Keybind ---------------------------------------------------------------------
+		function tab:CreateKeybind(config)
+			config = config or {}
+			local name = tostring(config.Name or "Keybind")
+			local flag = config.Flag
+			local key = config.Default
+			local row = addRow(46, "KeybindRow")
+			addRowLabel(row, name)
+
+			local control
+			local button = nil
+			local function keyText()
+				if key ~= nil then
+					return tostring(key.Name)
+				end
+				return "None"
+			end
+
+			local function apply(silent)
+				if button then
+					local label = findLabel(button, "ButtonLabel")
+					if label then
+						label.Text = keyText()
+					end
+				end
+				if flag then
+					flags[flag] = if key ~= nil then tostring(key.Name) else nil
+				end
+				if not silent and config.Callback then
+					config.Callback(key)
+				end
+			end
+
+			button = LiquidGlass.CreateButton(keyText(), function()
+				if listeningKeybind == control then
+					listeningKeybind = nil
+					apply(true)
+					return
+				end
+				if listeningKeybind and listeningKeybind.Cancel then
+					listeningKeybind.Cancel()
+				end
+				listeningKeybind = control
+				local label = findLabel(button, "ButtonLabel")
+				if label then
+					label.Text = "Press a key..."
+				end
+			end, {
+				Name = "Keybind_" .. name,
+				Parent = row,
+				AnchorPoint = RIGHT_ANCHOR,
+				Position = RIGHT_POSITION,
+				Size = UDim2.fromOffset(140, 36),
+				Frost = { TintColor = COLORS.AccentPink },
+				Shadow = NO_SHADOW,
+				Interaction = CONTROL_INTERACTION,
+			})
+			trackElement(button)
+			local buttonLabel = findLabel(button, "ButtonLabel")
+			if buttonLabel then
+				buttonLabel.TextSize = 13
+				buttonLabel.TextTruncate = Enum.TextTruncate.AtEnd
+			end
+
+			control = {}
+			function control.HandleKey(keyCode)
+				listeningKeybind = nil
+				local changed = false
+				if keyCode == Enum.KeyCode.Backspace or keyCode == Enum.KeyCode.Delete then
+					if key ~= nil then
+						key = nil
+						changed = true
+					end
+				elseif keyCode ~= Enum.KeyCode.Escape then
+					if key ~= keyCode then
+						key = keyCode
+						changed = true
+					end
+				end
+				apply(not changed)
+			end
+			function control.Cancel()
+				listeningKeybind = nil
+				apply(true)
+			end
+			function control:Set(newKey, silent)
+				if type(newKey) == "string" then
+					local ok, resolved = pcall(function()
+						return Enum.KeyCode[newKey]
+					end)
+					newKey = if ok then resolved else nil
+				elseif newKey ~= nil and typeof(newKey) ~= "EnumItem" then
+					newKey = nil
+				end
+				key = newKey
+				apply(silent)
+			end
+			function control:Get()
+				return key
+			end
+			function control:Destroy()
+				if listeningKeybind == control then
+					listeningKeybind = nil
+				end
+				if flag and flagControls[flag] == control then
+					flagControls[flag] = nil
+				end
+				button:Destroy()
+				row:Destroy()
+			end
+
+			if flag then
+				flags[flag] = if key ~= nil then tostring(key.Name) else nil
+				flagControls[flag] = control
+			end
+			return trackControl(control)
+		end
+
+		table.insert(self._tabs, tab)
+		layoutTabBar()
+		if #self._tabs == 1 then
+			self:SelectTab(tab)
+		end
+		return tab
+	end
+
+	-- Window public methods ---------------------------------------------------------
+	function window:SetVisible(visible)
+		visible = visible == true
+		self._visible = visible
+		scaler.Visible = visible
+		if not visible and activeDropdown and activeDropdown.window == self then
+			activeDropdown.close()
+		end
+	end
+
+	function window:IsVisible()
+		return self._visible
+	end
+
+	function window:Toggle()
+		self:SetVisible(not self._visible)
+	end
+
+	function window:Destroy()
+		if self._destroyed then
+			return
+		end
+		self._destroyed = true
+		if activeDropdown and activeDropdown.window == self then
+			activeDropdown.close()
+		end
+		for _, control in ipairs(self._controls) do
+			if control.Destroy then
+				local ok, err = pcall(control.Destroy, control)
+				if not ok then
+					warn("[LiquidGlassFramework] control destroy error: " .. tostring(err))
+				end
+			end
+		end
+		self._controls = {}
+		for _, connection in ipairs(self._connections) do
+			if connection.Connected ~= false then
+				connection:Disconnect()
+			end
+		end
+		self._connections = {}
+		for _, element in ipairs(self._elements) do
+			element:Destroy()
+		end
+		self._elements = {}
+		scaler:Destroy()
+		for index, entry in ipairs(windows) do
+			if entry == self then
+				table.remove(windows, index)
+				break
+			end
+		end
+		if options.OnClose then
+			local ok, err = pcall(options.OnClose)
+			if not ok then
+				warn("[LiquidGlassFramework] OnClose error: " .. tostring(err))
+			end
+		end
+	end
+
+	return window
+end
+
+return Framework

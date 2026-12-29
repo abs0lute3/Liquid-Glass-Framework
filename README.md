@@ -1,16 +1,156 @@
 # Liquid Glass Framework
 
-A Liquid Glass UI framework for Roblox. It builds Apple-style frosted glass controls in pure Luau: edge refraction, chromatic edge colors, a gradient border and glow that follow the mouse, and spring physics for hover and press. No images and no external assets.
+A Liquid Glass UI framework for Roblox scripts. It has two parts:
+
+- **`LiquidGlassFramework.luau`** - a full window and tab framework: buttons, toggles, sliders, dropdowns, inputs, keybinds, labels, sections, notifications, and flags.
+- **`LiquidGlassPro.luau`** - the glass component library under it. Windows, tabs, and controls are made from its glass elements, so the look stays the same: frosted glass, edge refraction, chromatic edge colors, a gradient border and glow that follow the mouse, and spring physics.
+
+No images and no external assets.
 
 ## Files
 
 | File | What it is |
 | --- | --- |
-| `LiquidGlassPro.luau` | The library (ModuleScript). |
-| `Example.luau` | A full demo screen that uses the library, its presets, and every factory method. |
+| `LiquidGlassFramework.luau` | The window and tab UI framework (ModuleScript). |
+| `FrameworkExample.luau` | A full example window: 3 tabs with every control type. |
+| `LiquidGlassPro.luau` | The glass component library (ModuleScript). |
+| `Example.luau` | A demo screen that uses the library directly. |
 | `README.md` | This file. |
 
-## Features
+## Framework Quick Start
+
+### Roblox Studio
+
+1. Put `LiquidGlassPro.luau` in `ReplicatedStorage` as a `ModuleScript` named `LiquidGlassPro`.
+2. Put `LiquidGlassFramework.luau` in `ReplicatedStorage` as a `ModuleScript` named `LiquidGlassFramework`.
+3. Put `FrameworkExample.luau` in `StarterPlayerScripts` as a `LocalScript`, or use the minimal script below.
+4. Press **Play**.
+
+### Minimal script
+
+```lua
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Framework = require(ReplicatedStorage:WaitForChild("LiquidGlassFramework"))
+
+local window = Framework:CreateWindow({
+	Title = "My Panel",
+	Subtitle = "Built with Liquid Glass",
+	Size = Vector2.new(720, 470),
+	ToggleKey = Enum.KeyCode.RightShift, -- press to show or hide the window
+})
+
+local main = window:CreateTab("Main")
+
+main:CreateSection("General")
+
+main:CreateButton({
+	Name = "Say hello",
+	Callback = function()
+		Framework:Notify({ Title = "Hello", Text = "This is a glass notification." })
+	end,
+})
+
+main:CreateToggle({
+	Name = "My toggle",
+	Default = false,
+	Flag = "MyToggle",
+	Callback = function(value)
+		print("MyToggle =", value)
+	end,
+})
+
+main:CreateSlider({
+	Name = "My slider",
+	Min = 0,
+	Max = 100,
+	Default = 50,
+	Step = 5,
+	Suffix = "%",
+	Flag = "MySlider",
+})
+```
+
+### Executors
+
+```lua
+local Framework = loadstring(game:HttpGet("https://raw.githubusercontent.com/abs0lute3/Liquid-Glass-Framework/main/LiquidGlassFramework.luau"))()
+```
+
+`LiquidGlassFramework.luau` loads `LiquidGlassPro.luau` by itself: from `ReplicatedStorage`, from a sibling `ModuleScript`, from `LiquidGlassPro.luau` on disk, or from this repository on GitHub. `FrameworkExample.luau` loads `LiquidGlassFramework.luau` the same way.
+
+Or keep `LiquidGlassPro.luau`, `LiquidGlassFramework.luau`, and `FrameworkExample.luau` in one folder and run `FrameworkExample.luau`.
+
+## Framework API
+
+### Framework
+
+| Call | What it does |
+| --- | --- |
+| `Framework:CreateWindow(options)` | Create a window. Options: `Title`, `Subtitle`, `Size` (Vector2), `ToggleKey`, `Parent`, `OnClose`. |
+| `Framework:Notify(options)` | Show a glass notification. Options: `Title`, `Text`, `Duration`, `Color`, `OnClose`. Returns an object with `:Close()`. |
+| `Framework:GetFlag(name)` | Read a flag value. |
+| `Framework:SetFlag(name, value)` | Write a flag value and update its control. |
+| `Framework:GetFlags()` | Get a copy of all flags. |
+| `Framework.LiquidGlass` | The `LiquidGlassPro` library table. |
+| `Framework.Version` | Framework version string. |
+
+### Window
+
+| Call | What it does |
+| --- | --- |
+| `window:CreateTab(name)` | Add a tab and return it. The first tab is selected. |
+| `window:SelectTab(tabOrName)` | Switch the visible tab. |
+| `window:SetVisible(visible)` / `window:Toggle()` / `window:IsVisible()` | Show, hide, or check the window. |
+| `window:Destroy()` | Close and remove the window. |
+
+The window can be dragged by its title bar. The `X` button closes it. `ToggleKey` shows or hides it.
+
+### Tab
+
+| Call | What it does |
+| --- | --- |
+| `tab:CreateSection(title)` | Section header with a line. |
+| `tab:CreateDivider()` | Thin divider line. |
+| `tab:CreateLabel(text)` | Text label. Returns an object with `:SetText(text)`. |
+| `tab:CreateParagraph({ Title, Content })` | Bold title with wrapped text. Returns an object with `:Set({ Title, Content })`. |
+| `tab:CreateButton({ Name, ButtonText, Callback })` | Glass button row. |
+| `tab:CreateToggle({ Name, Default, Flag, Callback })` | Glass switch row. `Callback(value)`. |
+| `tab:CreateSlider({ Name, Min, Max, Default, Step, Suffix, Flag, Callback })` | Glass slider row. Drag it left and right. `Callback(value)`. |
+| `tab:CreateDropdown({ Name, Options, Default, Multi, Flag, Callback })` | Glass dropdown. Single choice gives a string. `Multi = true` gives a list of strings. `Callback(value)`. |
+| `tab:CreateInput({ Name, Placeholder, Default, Flag, Callback })` | Glass text box. `Callback(text)` runs when the box loses focus. |
+| `tab:CreateKeybind({ Name, Default, Flag, Callback })` | Key bind row. Click it, then press a key. Backspace or Delete clears it. Escape cancels. `Callback(keyCode)`. |
+| `tab:Select()` | Switch to this tab. |
+
+Every control has `:Destroy()`. Toggle, slider, dropdown, input, and keybind also have `:Get()` and `:Set(value, silent?)`. `Set` with `silent = true` does not call `Callback`.
+
+A dropdown closes when you pick an option (single choice), click its header again, or click anywhere outside it.
+
+### Flags
+
+Add `Flag = "MyFlag"` to any control. The value is stored in the shared flag table. `Framework:GetFlag("MyFlag")` reads it, and `Framework:SetFlag("MyFlag", value)` updates the control and runs its callback. Keybind flags hold the key name (for example `"G"`) or `nil`. `Framework:SetFlag("MyKeybind", "K")` accepts a key name string or an `Enum.KeyCode`; `nil` clears it.
+
+### Look
+
+The framework is built only from Liquid Glass Pro pieces, so it looks like the Pro demo:
+
+- The title bar is one glass toolbar built from the `Toolbar` preset, with the title, the subtitle, and a glass `X` button.
+- Tabs are glass pills in a row, like the pills in `Example.luau`. The active tab is bright and has an underline. When there are many tabs or the window is small, the pills shrink and the tab text is cut with `...` so they stay inside the window.
+- Each tab page is one glass panel built from the `Panel` preset that holds its controls.
+- Buttons, toggles, sliders, dropdowns, inputs, keybinds, and notifications are separate glass elements with the same tints and rounded corners as the Pro demo.
+
+No shadow boxes are used. Every framework element sets `Shadow = { Enabled = false }`, so LiquidGlassPro draws no shadow layer behind the glass. `LiquidGlassPro.luau` is not changed.
+
+## What the example shows
+
+`FrameworkExample.luau` creates a window with three tabs:
+
+- **Main**: a paragraph, a button that sends a notification, a toggle, a slider, and a dropdown.
+- **Controls**: a reset button, toggles, sliders, a multi-select dropdown, an input box, and a keybind.
+- **About**: labels, paragraphs, a divider, and a button that prints all flag values.
+
+## Component Library (LiquidGlassPro)
+
+### Features
 
 - **Edge refraction** - layered edge frames simulate light bending at the glass rim.
 - **Chromatic aberration** - red, green, and blue edge layers split at the border.
@@ -21,15 +161,7 @@ A Liquid Glass UI framework for Roblox. It builds Apple-style frosted glass cont
 - **6 factory methods** - `CreateButton`, `CreateCard`, `CreatePill`, `CreatePanel`, `CreateModal`, `CreateStatusBadge`.
 - **Type annotations** for autocomplete.
 
-## Quick Start
-
-### Roblox Studio
-
-1. Put `LiquidGlassPro.luau` in `ReplicatedStorage` as a `ModuleScript` named `LiquidGlassPro`.
-2. Put `Example.luau` in `StarterPlayerScripts` as a `LocalScript`.
-3. Press **Play**.
-
-### Minimal script
+### Minimal component script
 
 ```lua
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -46,29 +178,13 @@ end, {
 })
 ```
 
-### Executors
+Direct executor load:
 
 ```lua
 local LiquidGlass = loadstring(game:HttpGet("https://raw.githubusercontent.com/abs0lute3/Liquid-Glass-Framework/main/LiquidGlassPro.luau"))()
 ```
 
-Or put `LiquidGlassPro.luau` and `Example.luau` in the same folder and run `Example.luau`.
-
-## What the example shows
-
-`Example.luau` builds a complete demo screen over a dark gradient backdrop with floating color blobs:
-
-- a glass **toolbar** from `LiquidGlass.Presets.Toolbar` and `LiquidGlass.new`
-- an info **panel** from `CreatePanel`
-- a **playground card** from `CreateCard` with live labels
-- three **buttons**: a click counter, a `SetProperty("CornerRadius", ...)` shape toggle, and a modal opener
-- four tinted **pills** from `CreatePill`, each reporting a feature
-- two **status badges** from `CreateStatusBadge`
-- a click-to-close **modal** from `CreateModal`
-
-## API
-
-### Create elements
+### Component API
 
 ```lua
 LiquidGlass.new(config)
@@ -79,8 +195,6 @@ LiquidGlass.CreatePanel(customConfig?)
 LiquidGlass.CreateModal(customConfig?)
 LiquidGlass.CreateStatusBadge(text, color?, customConfig?)
 ```
-
-### Instance methods
 
 | Method | Description |
 | --- | --- |
@@ -95,7 +209,7 @@ LiquidGlass.CreateStatusBadge(text, color?, customConfig?)
 | `element:GetConfig()` | The merged configuration table. |
 | `element:Destroy()` | Disconnect events and destroy the UI. |
 
-### Main config keys
+### Main component config keys
 
 ```lua
 LiquidGlass.new({
@@ -123,14 +237,14 @@ LiquidGlass.new({
 })
 ```
 
-## Notes
+### Component notes
 
-- The invisible `InputHandler` of each glass element sits on top of its content, so a click anywhere on the element calls its `onClick`. For a row of separate controls, create separate glass elements as `Example.luau` does.
+- The invisible `InputHandler` of each glass element sits on top of its content, so a click anywhere on the element calls its `onClick`. For a row of separate controls, create separate glass elements as `Example.luau` does. The framework handles this for you.
 - Glass elements connect to `RunService.Heartbeat` for spring updates. Call `Destroy()` when you remove the screen.
 - Presets live in `LiquidGlass.Presets`. Merge them with your own overrides.
-- Version: `LiquidGlass.VERSION` (`2.0.0`).
+- Library version: `LiquidGlass.VERSION` (`2.0.0`).
 - This build fixes broken calls in the original file: the spring animator, hover and press tween helpers, config key aliases, corner radius handling, global mouse position, and the per-frame update loop. Both the preset key names (for example `Frost.TintColor`, `BorderGradient.Width`) and the default key names (`Frost.Tint`, `BorderGradient.Thickness`) work.
 
 ## Credits
 
-`LiquidGlassPro.luau` is based on the Liquid Glass UI library by [alexkkork](https://github.com/alexkkork/liquid-glass-luau). This repository ships a fixed build and a new runnable example.
+`LiquidGlassPro.luau` is based on the Liquid Glass UI library by [alexkkork](https://github.com/alexkkork/liquid-glass-luau). This repository ships a fixed build, a full window and tab framework, and runnable examples.
