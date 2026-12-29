@@ -80,6 +80,8 @@ local Framework = loadstring(game:HttpGet("https://raw.githubusercontent.com/abs
 
 Or keep `LiquidGlassPro.luau`, `LiquidGlassFramework.luau`, and `FrameworkExample.luau` in one folder and run `FrameworkExample.luau`.
 
+The loader checks the disk before GitHub. Remove old `LiquidGlassPro.luau` and `LiquidGlassFramework.luau` files from your executor folder so it loads the current versions.
+
 ## Framework API
 
 ### Framework
@@ -92,7 +94,7 @@ Or keep `LiquidGlassPro.luau`, `LiquidGlassFramework.luau`, and `FrameworkExampl
 | `Framework:SetFlag(name, value)` | Write a flag value and update its control. |
 | `Framework:GetFlags()` | Get a copy of all flags. |
 | `Framework.LiquidGlass` | The `LiquidGlassPro` library table. |
-| `Framework.Version` | Framework version string. |
+| `Framework.Version` | Framework version string (currently `1.1.0`). |
 
 ### Window
 
@@ -123,7 +125,7 @@ The window can be dragged by its title bar. The `X` button closes it. `ToggleKey
 
 Every control has `:Destroy()`. Toggle, slider, dropdown, input, and keybind also have `:Get()` and `:Set(value, silent?)`. `Set` with `silent = true` does not call `Callback`.
 
-A dropdown closes when you pick an option (single choice), click its header again, or click anywhere outside it.
+A dropdown closes when you pick an option (single choice), click its header again, click anywhere outside it, scroll the page, or use the mouse wheel outside the list. The mouse wheel over the list scrolls its options.
 
 ### Flags
 
@@ -131,14 +133,25 @@ Add `Flag = "MyFlag"` to any control. The value is stored in the shared flag tab
 
 ### Look
 
-The framework is built only from Liquid Glass Pro pieces, so it looks like the Pro demo:
+The framework uses a dark glass theme on a black window:
 
-- The title bar is one glass toolbar built from the `Toolbar` preset, with the title, the subtitle, and a glass `X` button.
-- Tabs are glass pills in a row, like the pills in `Example.luau`. The active tab is bright and has an underline. When there are many tabs or the window is small, the pills shrink and the tab text is cut with `...` so they stay inside the window.
-- Each tab page is one glass panel built from the `Panel` preset that holds its controls.
-- Buttons, toggles, sliders, dropdowns, inputs, keybinds, and notifications are separate glass elements with the same tints and rounded corners as the Pro demo.
+- The whole window sits on a solid black rounded backdrop (`Color3.fromRGB(2, 3, 5)`) with a thin light outline. A 10 px edge of black shows around the glass pieces.
+- The title bar is one dark glass toolbar built from the `Toolbar` preset, with the title, the subtitle, and a pink 40x40 round `X` button.
+- Tabs are dark glass pills in a row. The active tab is brighter, with an accent inner glow and a short light underline. When there are many tabs or the window is small, the pills shrink and the tab text is cut with `...` so they stay inside the window.
+- Each tab page is one dark glass panel built from the `Panel` preset that holds its controls. Long pages scroll with a thin scroll bar.
+- Buttons, toggles, sliders, dropdowns, inputs, keybinds, and notifications are separate dark glass elements. Text is light so it stays readable on the dark glass.
+- Paragraph rows and notifications grow with their text, so text is not cut off. A drop-down list with many options scrolls inside its popup.
 
-No shadow boxes are used. Every framework element sets `Shadow = { Enabled = false }`, so LiquidGlassPro draws no shadow layer behind the glass. `LiquidGlassPro.luau` is not changed.
+Visibility and hover fixes:
+
+- The content of a control no longer slides when the mouse moves over it. Content follow is off by default in `LiquidGlassPro` (`ElasticFollow = false`), and framework elements set `FollowIntensity = 0`.
+- When content follow is turned on, the offset is clamped to 10% of the smallest side (at most 12 px). Framework controls also turn off elastic movement, so they only scale a little on hover (1.02) and do not move from their slot.
+- Refraction layers clear when the mouse leaves an element.
+- Large panels keep refraction with 2 layers. Controls skip refraction and chromatic split, so their text stays sharp.
+- Hiding the window clears hover and press state on its elements, so no control stays lit.
+- The drop-down list closes when you scroll the page or use the mouse wheel outside the list.
+
+No shadow boxes are used. Every framework element sets `Shadow = { Enabled = false }`, so LiquidGlassPro draws no shadow layer behind the glass. The framework needs `LiquidGlassPro.luau` version `2.0.1` or newer.
 
 ## What the example shows
 
@@ -204,7 +217,8 @@ LiquidGlass.CreateStatusBadge(text, color?, customConfig?)
 | `element:GetContentFrame()` | The `Frame` that holds the content. |
 | `element:IsHovered()` / `element:IsPressed()` | Current pointer state. |
 | `element:SetEnabled(enabled)` | Turn the input handler and the main glass layers on or off. |
-| `element:SetVisible(visible)` | Show or hide the element. |
+| `element:SetVisible(visible)` | Show or hide the element. Hiding clears hover and press state. |
+| `element:ClearInteractionState()` | Clear hover and press state. Use it when a parent hides the element. |
 | `element:TweenProperty(property, value, duration?)` | Tween a property on the root frame. The hover spring only drives `Position` while it moves. |
 | `element:GetConfig()` | The merged configuration table. |
 | `element:Destroy()` | Disconnect events and destroy the UI. |
@@ -219,15 +233,16 @@ LiquidGlass.new({
 	AnchorPoint = Vector2.new(0.5, 0.5),
 	CornerRadius = 18,              -- pixels (number) or UDim
 	ZIndex = 1,
+	ContentPadding = { Left = 12, Right = 12, Top = 8, Bottom = 8 }, -- space from the glass edge to the content
 
 	Frost = { Intensity = 0.6, Tint = Color3.fromRGB(255, 255, 255), TintOpacity = 0.1, NoiseOpacity = 0.08 },
 	Chromatic = { Enabled = true, Intensity = 3, Opacity = 0.15 },
 	Refraction = { Enabled = true, Intensity = 8, EdgeWidth = 20, Layers = 4 },
 	BorderGradient = { Enabled = true, Thickness = 1.5 },
 	Depth = { Enabled = true },
-	Background = { Transparency = 0.85 },
+	Background = { Color = Color3.fromRGB(255, 255, 255), Transparency = 0.85, GradientEnabled = true },
 	Shadow = { Enabled = true, Blur = 30, Offset = Vector2.new(0, 8), Transparency = 0.7 },
-	Interaction = { HoverScale = 1.02, PressScale = 0.98, ElasticEnabled = true, ElasticIntensity = 8 },
+	Interaction = { HoverScale = 1.02, PressScale = 0.98, ElasticEnabled = true, ElasticIntensity = 8, ElasticFollow = false, FollowIntensity = 8 },
 
 	onClick = function() end,
 	onHover = function() end,
@@ -242,8 +257,14 @@ LiquidGlass.new({
 - The invisible `InputHandler` of each glass element sits on top of its content, so a click anywhere on the element calls its `onClick`. For a row of separate controls, create separate glass elements as `Example.luau` does. The framework handles this for you.
 - Glass elements connect to `RunService.Heartbeat` for spring updates. Call `Destroy()` when you remove the screen.
 - Presets live in `LiquidGlass.Presets`. Merge them with your own overrides.
-- Library version: `LiquidGlass.VERSION` (`2.0.0`).
-- This build fixes broken calls in the original file: the spring animator, hover and press tween helpers, config key aliases, corner radius handling, global mouse position, and the per-frame update loop. Both the preset key names (for example `Frost.TintColor`, `BorderGradient.Width`) and the default key names (`Frost.Tint`, `BorderGradient.Thickness`) work.
+- `ContentPadding` sets the inner padding of the content frame. The default is 12 left and right, 8 top and bottom. Use a smaller padding for full-width content.
+- `Background` sets the base layer behind the glass: `Color`, `Transparency`, and `GradientEnabled`.
+- `Interaction.ElasticFollow` is `false` by default, so content stays still when the mouse moves over an element. Set it to `true` (or set `FollowIntensity > 0`) to turn content follow on. The offset is clamped to 10% of the smallest side (at most 12 px).
+- Set `Interaction.ElasticEnabled = false` to stop the element itself from moving with the mouse.
+- Refraction layers reset when the mouse leaves an element.
+- `element:SetVisible(false)` and `element:ClearInteractionState()` clear the hover and press state. The framework calls it for its elements when the window is hidden.
+- Library version: `LiquidGlass.VERSION` (`2.0.1`).
+- This build fixes broken calls in the original file: the spring animator, hover and press tween helpers, config key aliases, corner radius handling, global mouse position, and the per-frame update loop. Both the preset key names (for example `Frost.TintColor`, `BorderGradient.Width`) and the default key names (`Frost.Tint`, `BorderGradient.Thickness`) work. Version `2.0.1` also merges `Background` (it was ignored before), turns content follow off by default, clamps the parallax offset, resets refraction on mouse leave, adds `ContentPadding`, and adds `ClearInteractionState`.
 
 ## Credits
 

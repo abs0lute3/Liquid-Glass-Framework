@@ -60,7 +60,7 @@ end)()
 
 local window = Framework:CreateWindow({
 	Title = "Liquid Glass",
-	Subtitle = "Framework example  |  press Right Shift to hide",
+	Subtitle = "Dark glass theme  |  press Right Shift to hide",
 	Size = Vector2.new(720, 470),
 	ToggleKey = Enum.KeyCode.RightShift,
 })

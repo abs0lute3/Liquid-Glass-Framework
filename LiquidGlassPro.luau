@@ -190,7 +190,7 @@ export type InteractionConfig = {
 	Enabled: boolean, -- Whether mouse interactions are active
 	HoverScale: number, -- Scale multiplier on hover (default: 1.02)
 	PressScale: number, -- Scale multiplier on press (default: 0.98)
-	ElasticFollow: boolean, -- Whether content follows mouse with spring physics
+	ElasticFollow: boolean, -- Whether content follows mouse with spring physics (default: false)
 	FollowIntensity: number, -- How much content moves with mouse (0-20)
 	FollowSpring: SpringConfig?, -- Spring config for elastic follow
 	GlowOnHover: boolean, -- Whether to intensify glow on hover
@@ -198,6 +198,14 @@ export type InteractionConfig = {
 	ElasticEnabled: boolean?, -- Whether the element moves with the mouse
 	ElasticIntensity: number?, -- Pixels of movement at full offset
 	ContentFollowIntensity: number?, -- Pixels the content follows the mouse
+}
+
+-- Content container padding configuration
+export type ContentPaddingConfig = {
+	Left: number?, -- Left padding in pixels (default: 12)
+	Right: number?, -- Right padding in pixels (default: 12)
+	Top: number?, -- Top padding in pixels (default: 8)
+	Bottom: number?, -- Bottom padding in pixels (default: 8)
 }
 
 -- Background layer configuration
@@ -237,6 +245,7 @@ export type LiquidGlassConfig = {
 	AnchorPoint: Vector2?,
 	CornerRadius: UDim | number?,
 	ZIndex: number?,
+	ContentPadding: ContentPaddingConfig?,
 	
 	-- Core visual settings
 	Background: BackgroundConfig?,
@@ -324,7 +333,7 @@ export type LayerRefs = {
 local Constants = {}
 
 -- Version information
-Constants.VERSION = "2.0.0"
+Constants.VERSION = "2.0.1"
 Constants.BUILD_DATE = "2025-01-28"
 
 -- Mathematical constants
@@ -551,7 +560,7 @@ Constants.Defaults = {
 		Enabled = true,
 		HoverScale = 1.02,
 		PressScale = 0.98,
-		ElasticFollow = true,
+		ElasticFollow = false,
 		FollowIntensity = 8,
 		FollowSpring = Constants.Springs.Elastic,
 		GlowOnHover = true,
@@ -572,6 +581,14 @@ Constants.Defaults = {
 		},
 		GradientRotation = 180,
 	} :: BackgroundConfig,
+	
+	-- Content container padding defaults
+	ContentPadding = {
+		Left = 12,
+		Right = 12,
+		Top = 8,
+		Bottom = 8,
+	} :: ContentPaddingConfig,
 	
 	-- Shadow defaults
 	Shadow = {
@@ -3721,7 +3738,8 @@ local ContentContainerBuilder = {}
 ]=]
 function ContentContainerBuilder.CreateContentContainer(
 	parent: Frame,
-	cornerRadius: UDim
+	cornerRadius: UDim,
+	paddingConfig: ContentPaddingConfig?
 ): Frame
 	local container = InstanceUtils.CreateFrame({
 		Name = "ContentContainer",
@@ -3737,11 +3755,12 @@ function ContentContainerBuilder.CreateContentContainer(
 	InstanceUtils.ApplyCorner(container, cornerRadius)
 	
 	-- Add padding for content
+	local paddingValues = paddingConfig or Constants.Defaults.ContentPadding
 	local padding = Instance.new("UIPadding")
-	padding.PaddingTop = UDim.new(0, 8)
-	padding.PaddingBottom = UDim.new(0, 8)
-	padding.PaddingLeft = UDim.new(0, 12)
-	padding.PaddingRight = UDim.new(0, 12)
+	padding.PaddingTop = UDim.new(0, paddingValues.Top or 8)
+	padding.PaddingBottom = UDim.new(0, paddingValues.Bottom or 8)
+	padding.PaddingLeft = UDim.new(0, paddingValues.Left or 12)
+	padding.PaddingRight = UDim.new(0, paddingValues.Right or 12)
 	padding.Parent = container
 	
 	return container
@@ -3766,9 +3785,19 @@ function ContentContainerBuilder.UpdateContentOffset(
 		return
 	end
 	
-	-- Calculate position offset
-	local offsetX = offset.X * intensity
-	local offsetY = offset.Y * intensity
+	-- Calculate position offset. Keep the shift small so content stays inside
+	-- the frame, and never move before the container has a size.
+	local offsetX = 0
+	local offsetY = 0
+	if intensity > 0 then
+		local absSize = container.AbsoluteSize
+		if absSize.X <= 0 or absSize.Y <= 0 then
+			return
+		end
+		local maxOffset = math.min(12, math.min(absSize.X, absSize.Y) * 0.1)
+		offsetX = math.clamp(offset.X * intensity, -maxOffset, maxOffset)
+		offsetY = math.clamp(offset.Y * intensity, -maxOffset, maxOffset)
+	end
 	
 	local newPosition = UDim2.new(0.5, offsetX, 0.5, offsetY)
 	
@@ -4242,7 +4271,11 @@ function LayerBuilder.BuildAllLayers(
 	end
 	
 	-- 9. Content container
-	refs.ContentContainer = ContentContainerBuilder.CreateContentContainer(parent, cornerRadius)
+	refs.ContentContainer = ContentContainerBuilder.CreateContentContainer(
+		parent,
+		cornerRadius,
+		config.ContentPadding
+	)
 	
 	-- 10. Input handler
 	refs.InputHandler = InputHandlerBuilder.CreateInputHandler(parent)
@@ -4292,13 +4325,22 @@ function LayerBuilder.SetupInteraction(
 			-- Update hover glow
 			HoverLayerBuilder.UpdateHoverGlow(refs.HoverLayers.HoverGlow, offset, true, 0.1)
 			
-			-- Update content offset for parallax
-			ContentContainerBuilder.UpdateContentOffset(
-				refs.ContentContainer,
-				offset,
-				(interactionConfig.FollowIntensity or interactionConfig.ContentFollowIntensity or 8),
-				false
-			)
+			-- Update content offset for parallax. Turn it off with
+			-- ElasticFollow = false so content stays inside its frame.
+			if interactionConfig.ElasticFollow ~= false then
+				local followIntensity = interactionConfig.FollowIntensity
+				if followIntensity == nil then
+					followIntensity = interactionConfig.ContentFollowIntensity or 0
+				end
+				if followIntensity > 0 then
+					ContentContainerBuilder.UpdateContentOffset(
+						refs.ContentContainer,
+						offset,
+						followIntensity,
+						false
+					)
+				end
+			end
 		end,
 		
 		OnMouseEnter = function()
@@ -4323,6 +4365,9 @@ function LayerBuilder.SetupInteraction(
 				borderConfig,
 				true
 			)
+			
+			-- Reset refraction
+			RefractionLayerBuilder.UpdateRefraction(refs.RefractionLayers, Vector2.zero, refractionConfig)
 			
 			-- Update shadow
 			ShadowLayerBuilder.UpdateShadowOnHover(refs.Shadow, shadowConfig, false, 0.3)
@@ -4521,13 +4566,22 @@ function LayerUpdateUtils.UpdateAllOnMouse(
 	-- Hover glow
 	HoverLayerBuilder.UpdateHoverGlow(refs.HoverLayers.HoverGlow, mouseOffset, true, 0.1)
 	
-	-- Content parallax
-	ContentContainerBuilder.UpdateContentOffset(
-		refs.ContentContainer,
-		mouseOffset,
-		(interactionConfig.FollowIntensity or interactionConfig.ContentFollowIntensity or 8),
-		false
-	)
+	-- Content parallax. Turn it off with ElasticFollow = false so content stays
+	-- inside its frame.
+	if interactionConfig.ElasticFollow ~= false then
+		local followIntensity = interactionConfig.FollowIntensity
+		if followIntensity == nil then
+			followIntensity = interactionConfig.ContentFollowIntensity or 0
+		end
+		if followIntensity > 0 then
+			ContentContainerBuilder.UpdateContentOffset(
+				refs.ContentContainer,
+				mouseOffset,
+				followIntensity,
+				false
+			)
+		end
+	end
 end
 
 --[=[
@@ -4544,6 +4598,7 @@ function LayerUpdateUtils.ResetAll(
 	local chromaticConfig = config.Chromatic or Constants.Defaults.Chromatic
 	local borderConfig = config.BorderGradient or Constants.Defaults.BorderGradient
 	local shadowConfig = config.Shadow or Constants.Defaults.Shadow
+	local refractionConfig = config.Refraction or Constants.Defaults.Refraction
 	
 	-- Reset chromatic
 	ChromaticLayerBuilder.UpdateOffsets(refs.ChromaticLayers, Vector2.zero, chromaticConfig, true)
@@ -4555,6 +4610,9 @@ function LayerUpdateUtils.ResetAll(
 		borderConfig,
 		true
 	)
+	
+	-- Reset refraction
+	RefractionLayerBuilder.UpdateRefraction(refs.RefractionLayers, Vector2.zero, refractionConfig)
 	
 	-- Reset hover glow
 	HoverLayerBuilder.UpdateHoverGlow(refs.HoverLayers.HoverGlow, Vector2.zero, false, 0.3)
@@ -4843,6 +4901,7 @@ function LiquidGlass._mergeWithDefaults(userConfig: LiquidGlassConfig): LiquidGl
 		AnchorPoint = user.AnchorPoint or Vector2.new(0.5, 0.5),
 		CornerRadius = cornerRadius,
 		ZIndex = user.ZIndex or 1,
+		ContentPadding = deepMerge(defaults.ContentPadding, section(user.ContentPadding)),
 		Parent = user.Parent,
 		Name = user.Name or "LiquidGlass",
 
@@ -4858,6 +4917,7 @@ function LiquidGlass._mergeWithDefaults(userConfig: LiquidGlassConfig): LiquidGl
 			TintColor = "Tint",
 			NoiseIntensity = "NoiseOpacity",
 		})),
+		Background = deepMerge(defaults.Background, section(user.Background)),
 		Chromatic = deepMerge(defaults.Chromatic, section(user.Chromatic)),
 		Refraction = deepMerge(defaults.Refraction, section(user.Refraction)),
 		BorderGradient = deepMerge(defaults.BorderGradient, section(borderSource, {
@@ -5492,12 +5552,21 @@ function LiquidGlass:SetEnabled(enabled: boolean)
 		end
 		
 		-- Reset interaction states
-		if self._isHovered then
-			self:_onHoverChanged(false)
-		end
-		if self._isPressed then
-			self:_onPressChanged(false)
-		end
+		self:ClearInteractionState()
+	end
+end
+
+--[=[
+    Clears the hover and press state. Use it when a parent hides the element,
+    so it does not stay lit while hidden.
+]=]
+function LiquidGlass:ClearInteractionState()
+	if self._isDestroyed then return end
+	if self._isHovered then
+		self:_onHoverChanged(false)
+	end
+	if self._isPressed then
+		self:_onPressChanged(false)
 	end
 end
 
@@ -5509,6 +5578,9 @@ end
 function LiquidGlass:SetVisible(visible: boolean)
 	if self._isDestroyed then return end
 	self._container.Visible = visible
+	if not visible then
+		self:ClearInteractionState()
+	end
 end
 
 --[=[

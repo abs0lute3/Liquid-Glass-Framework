@@ -18,7 +18,7 @@
       Framework:Notify({ Title, Text, Duration, Color }) -> Notification
       Framework:GetFlag(name), Framework:SetFlag(name, value), Framework:GetFlags()
       Framework.LiquidGlass -> the LiquidGlassPro library table
-      Framework.Version  -> "1.0.0"
+      Framework.Version  -> "1.1.0"
 
     Window methods:
       Window:CreateTab(name) -> Tab
@@ -106,6 +106,7 @@ local LiquidGlass = (function()
 end)()
 
 local Players = game:GetService("Players")
+local TextService = game:GetService("TextService")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 
@@ -115,23 +116,39 @@ local playerGui = player:WaitForChild("PlayerGui")
 --// 2. Shared state and helpers -------------------------------------------------
 
 local Framework = {}
-Framework.Version = "1.0.0"
+Framework.Version = "1.1.0"
 Framework.LiquidGlass = LiquidGlass
 
 local COLORS = {
-	Text = Color3.fromRGB(255, 255, 255),
-	Label = Color3.fromRGB(235, 240, 250),
-	TextSoft = Color3.fromRGB(190, 206, 232),
-	TextMuted = Color3.fromRGB(152, 170, 200),
-	TabIdle = Color3.fromRGB(200, 214, 236),
-	AccentBlue = Color3.fromRGB(150, 200, 255),
-	AccentPurple = Color3.fromRGB(190, 175, 255),
-	AccentPink = Color3.fromRGB(255, 182, 214),
-	AccentGreen = Color3.fromRGB(120, 230, 190),
-	Selected = Color3.fromRGB(135, 235, 175),
+	Text = Color3.fromRGB(246, 249, 255),
+	Label = Color3.fromRGB(226, 234, 246),
+	TextSoft = Color3.fromRGB(190, 202, 224),
+	TextMuted = Color3.fromRGB(138, 152, 178),
+	TabIdle = Color3.fromRGB(184, 196, 220),
+	AccentBlue = Color3.fromRGB(126, 186, 255),
+	AccentPurple = Color3.fromRGB(180, 158, 255),
+	AccentPink = Color3.fromRGB(255, 140, 186),
+	AccentGreen = Color3.fromRGB(104, 230, 176),
+	Selected = Color3.fromRGB(116, 236, 172),
+	Backdrop = Color3.fromRGB(2, 3, 5),
+	GlassDeep = Color3.fromRGB(8, 10, 15),
 }
 
 local NO_SHADOW = { Enabled = false }
+
+-- Controls keep their content still on hover: no elastic move and no mouse
+-- parallax. The zeros also keep this behavior on older LiquidGlassPro builds.
+local function interaction(hoverScale, pressScale)
+	return {
+		HoverScale = hoverScale,
+		PressScale = pressScale,
+		ElasticEnabled = false,
+		ElasticFollow = false,
+		ElasticIntensity = 0,
+		FollowIntensity = 0,
+		ContentFollowIntensity = 0,
+	}
+end
 
 local STATIC_INTERACTION = {
 	Enabled = false,
@@ -139,11 +156,94 @@ local STATIC_INTERACTION = {
 	PressScale = 1,
 	ElasticEnabled = false,
 	ElasticFollow = false,
+	ElasticIntensity = 0,
 	FollowIntensity = 0,
 	ContentFollowIntensity = 0,
 }
-local CONTROL_INTERACTION = { HoverScale = 1.03, PressScale = 0.97, ElasticEnabled = false }
-local TUNED_INTERACTION = { HoverScale = 1.02, PressScale = 0.98, ElasticEnabled = false }
+local CONTROL_INTERACTION = interaction(1.02, 0.97)
+local TUNED_INTERACTION = interaction(1.02, 0.98)
+
+--// Dark glass theme ------------------------------------------------------------
+
+local function merge(base, overrides)
+	local result = table.clone(base)
+	for key, value in pairs(overrides or {}) do
+		if type(value) == "table" and type(result[key]) == "table" then
+			local nested = table.clone(result[key])
+			for nestedKey, nestedValue in pairs(value) do
+				nested[nestedKey] = nestedValue
+			end
+			result[key] = nested
+		else
+			result[key] = value
+		end
+	end
+	return result
+end
+
+local function accentTint(accent, mix)
+	return COLORS.GlassDeep:Lerp(accent, mix)
+end
+
+local function borderStops(accent)
+	return {
+		{ Position = 0, Color = accent, Transparency = 0.92 },
+		{ Position = 0.3, Color = accent, Transparency = 0.62 },
+		{ Position = 0.5, Color = accent, Transparency = 0.32 },
+		{ Position = 0.7, Color = accent, Transparency = 0.62 },
+		{ Position = 1, Color = accent, Transparency = 0.92 },
+	}
+end
+
+-- Dark glass: a near-black base, a dark colored tint, and an accent rim.
+local function darkGlass(accent, options)
+	options = options or {}
+	accent = accent or COLORS.AccentBlue
+	local panel = options.Panel == true
+	return {
+		Frost = {
+			Intensity = 0.8,
+			Tint = accentTint(accent, options.Mix or (if panel then 0.08 else 0.2)),
+			TintOpacity = options.TintOpacity or (if panel then 0.84 else 0.6),
+			NoiseOpacity = 0.015,
+			Layers = 2,
+		},
+		Background = {
+			Color = COLORS.GlassDeep,
+			Transparency = options.Behind or (if panel then 0.12 else 0.42),
+			GradientEnabled = false,
+		},
+		Depth = {
+			TopGlowOpacity = if panel then 0.06 else 0.09,
+			BottomShadowOpacity = 0.24,
+			InnerGlowOpacity = 0.05,
+		},
+		BorderGradient = {
+			Enabled = true,
+			Thickness = 1,
+			Colors = borderStops(accent),
+		},
+		Chromatic = if panel
+			then { Enabled = true, Intensity = 0.6, Opacity = 0.08 }
+			else { Enabled = false },
+		Refraction = if panel
+			then { Enabled = true, Intensity = 6, EdgeWidth = 18, Layers = 2 }
+			else { Enabled = false },
+	}
+end
+
+local PANEL_THEME = darkGlass(COLORS.AccentBlue, { Panel = true, Mix = 0.07 })
+local BUTTON_THEME = darkGlass(COLORS.AccentBlue, { Mix = 0.2 })
+local TAB_THEME = darkGlass(COLORS.AccentBlue, { Mix = 0.14 })
+local CONTROL_THEME = darkGlass(COLORS.AccentBlue, { Mix = 0.1 })
+local SLIDER_THEME = darkGlass(COLORS.AccentBlue, { Mix = 0.16 })
+local PURPLE_THEME = darkGlass(COLORS.AccentPurple, { Mix = 0.24 })
+local PINK_THEME = darkGlass(COLORS.AccentPink, { Mix = 0.26 })
+
+local TAB_PADDING = { Left = 8, Right = 8, Top = 3, Bottom = 3 }
+local POPUP_PADDING = { Left = 8, Right = 8, Top = 8, Bottom = 8 }
+local OPTION_PADDING = { Left = 10, Right = 10, Top = 0, Bottom = 0 }
+local CARD_PADDING = { Left = 14, Right = 14, Top = 10, Bottom = 10 }
 
 local flags = {}
 local flagControls = {}
@@ -214,6 +314,22 @@ local function trimNumber(value, decimals)
 	return math.floor(value * mult + 0.5) / mult
 end
 
+-- Height of wrapped text at a given width, so paragraphs and notifications fit their text.
+local function measureWrappedHeight(text, font, textSize, maxWidth)
+	text = tostring(text or "")
+	if text == "" then
+		return math.ceil(textSize * 1.3)
+	end
+	local width = math.max(40, maxWidth)
+	local ok, bounds = pcall(function()
+		return TextService:GetTextSize(text, textSize, font, Vector2.new(width, 100000))
+	end)
+	if ok and typeof(bounds) == "Vector2" and bounds.Y > 0 then
+		return math.ceil(bounds.Y)
+	end
+	return math.ceil(textSize * 1.3)
+end
+
 local function findLabel(element, labelName)
 	return element:GetContentFrame():FindFirstChild(labelName)
 end
@@ -255,6 +371,8 @@ local function ensureGlobalInput()
 			local inputType = input.UserInputType
 			if inputType == Enum.UserInputType.MouseButton1 or inputType == Enum.UserInputType.Touch then
 				activeDropdown.onPress(input)
+			elseif inputType == Enum.UserInputType.MouseWheel and activeDropdown.onWheel then
+				activeDropdown.onWheel(input)
 			end
 		end
 		if gameProcessed then
@@ -303,30 +421,31 @@ function Framework.Notify(self, options)
 	local text = tostring(options.Text or options.Content or "")
 	local duration = tonumber(options.Duration) or 4
 
+	local cardWidth = 320
+	local padLeft, padRight, padTop, padBottom = 14, 14, 10, 10
+	local titleHeight = 20
+	local textHeight = measureWrappedHeight(text, Enum.Font.Gotham, 13, cardWidth - padLeft - padRight)
+	local cardHeight = math.max(64, padTop + titleHeight + 2 + textHeight + padBottom)
+
 	notificationOrder += 1
-	local card = createStaticPanel({
+	local card = createStaticPanel(merge(darkGlass(options.Color or COLORS.AccentBlue, { Mix = 0.24 }), {
 		Name = "Notification",
 		Parent = notificationArea,
-		Size = UDim2.fromOffset(320, 78),
+		Size = UDim2.fromOffset(cardWidth, cardHeight),
 		Position = UDim2.fromOffset(0, 0),
 		AnchorPoint = Vector2.zero,
 		ZIndex = 100,
-		CornerRadius = 18,
-		Frost = {
-			Intensity = 0.72,
-			Tint = options.Color or Color3.fromRGB(220, 230, 255),
-			TintOpacity = 0.14,
-			NoiseOpacity = 0.02,
-		},
-		Chromatic = { Enabled = false },
+		CornerRadius = 16,
+		ContentPadding = CARD_PADDING,
 		Shadow = NO_SHADOW,
-	})
+	}))
 	card:GetFrame().LayoutOrder = notificationOrder
 
 	local content = create("Frame", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1 })
 	create("TextLabel", {
+		Name = "Title",
 		Position = UDim2.fromOffset(0, 0),
-		Size = UDim2.new(1, 0, 0, 20),
+		Size = UDim2.new(1, 0, 0, titleHeight),
 		BackgroundTransparency = 1,
 		Font = Enum.Font.GothamBold,
 		Text = title,
@@ -337,8 +456,9 @@ function Framework.Notify(self, options)
 		Parent = content,
 	})
 	create("TextLabel", {
-		Position = UDim2.fromOffset(0, 22),
-		Size = UDim2.new(1, 0, 1, -22),
+		Name = "Text",
+		Position = UDim2.fromOffset(0, titleHeight + 2),
+		Size = UDim2.new(1, 0, 0, textHeight),
 		BackgroundTransparency = 1,
 		Font = Enum.Font.Gotham,
 		Text = text,
@@ -454,6 +574,27 @@ function Framework.CreateWindow(self, options)
 	end
 	updateScale()
 
+	-- Backdrop: a solid black plate behind every glass piece. It gives the window
+	-- one clear shape and keeps the text readable over bright game scenes.
+	local backdrop = create("Frame", {
+		Name = "Backdrop",
+		Size = UDim2.fromScale(1, 1),
+		Position = UDim2.fromOffset(0, 0),
+		AnchorPoint = Vector2.zero,
+		BackgroundColor3 = COLORS.Backdrop,
+		BackgroundTransparency = 0,
+		BorderSizePixel = 0,
+		ZIndex = 0,
+		Parent = scaler,
+	})
+	create("UICorner", { CornerRadius = UDim.new(0, 26) }).Parent = backdrop
+	create("UIStroke", {
+		ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+		Color = Color3.fromRGB(255, 255, 255),
+		Thickness = 1,
+		Transparency = 0.88,
+	}).Parent = backdrop
+
 	local window = {}
 	window.Name = title
 	window.Title = title
@@ -487,18 +628,25 @@ function Framework.CreateWindow(self, options)
 		addConnection(camera:GetPropertyChangedSignal("ViewportSize"):Connect(updateScale))
 	end
 
-	-- Header: one glass toolbar built from the Pro Toolbar preset, like the
-	-- toolbar in the Pro demo. It holds the title, subtitle, and close button.
-	-- The drag handle sits over the whole header, including the glass rim.
-	local headerElement = createPresetPanel(LiquidGlass.Presets.Toolbar, {
+	-- Header: a dark glass toolbar built from the Pro Toolbar preset. It holds
+	-- the title, the subtitle, and the close button. The drag handle sits over
+	-- the whole header, including the glass rim.
+	local EDGE = 10
+	local HEADER_HEIGHT = 56
+	local TAB_HEIGHT = 34
+	local TAB_EDGE = EDGE + 8
+	local PAGES_TOP = EDGE + HEADER_HEIGHT + 8 + TAB_HEIGHT + 8
+	local headerElement = createPresetPanel(LiquidGlass.Presets.Toolbar, merge(PANEL_THEME, {
 		Name = "WindowHeader",
 		Parent = scaler,
-		Size = UDim2.fromOffset(width, 60),
-		Position = UDim2.fromOffset(0, 0),
+		Size = UDim2.new(1, -EDGE * 2, 0, HEADER_HEIGHT),
+		Position = UDim2.fromOffset(EDGE, EDGE),
 		AnchorPoint = Vector2.zero,
 		ZIndex = 1,
+		CornerRadius = 18,
+		ContentPadding = { Left = 16, Right = 10, Top = 6, Bottom = 6 },
 		Shadow = NO_SHADOW,
-	})
+	}))
 	trackElement(headerElement)
 	local headerShell = create("Frame", {
 		Name = "HeaderShell",
@@ -525,12 +673,12 @@ function Framework.CreateWindow(self, options)
 	local titleLabel = create("TextLabel", {
 		Name = "Title",
 		Position = UDim2.fromOffset(0, 0),
-		Size = UDim2.new(1, -44, 0, 24),
+		Size = UDim2.new(1, -48, 0, 24),
 		BackgroundTransparency = 1,
 		Font = Enum.Font.GothamBold,
 		Text = title,
 		TextColor3 = COLORS.Text,
-		TextSize = 20,
+		TextSize = 19,
 		TextXAlignment = Enum.TextXAlignment.Left,
 		TextTruncate = Enum.TextTruncate.AtEnd,
 		ZIndex = 2,
@@ -539,8 +687,8 @@ function Framework.CreateWindow(self, options)
 	if subtitle ~= "" then
 		create("TextLabel", {
 			Name = "Subtitle",
-			Position = UDim2.fromOffset(0, 23),
-			Size = UDim2.new(1, -44, 0, 18),
+			Position = UDim2.fromOffset(0, 22),
+			Size = UDim2.new(1, -48, 0, 18),
 			BackgroundTransparency = 1,
 			Font = Enum.Font.Gotham,
 			Text = subtitle,
@@ -553,31 +701,36 @@ function Framework.CreateWindow(self, options)
 		})
 	else
 		-- No subtitle: center the title vertically in the header.
-		titleLabel.Size = UDim2.new(1, -44, 1, 0)
+		titleLabel.Size = UDim2.new(1, -48, 1, 0)
 		titleLabel.TextYAlignment = Enum.TextYAlignment.Center
 	end
 
 	local closeButton
 	closeButton = LiquidGlass.CreateButton("X", function()
 		window:Destroy()
-	end, {
+	end, merge(PINK_THEME, {
 		Name = "CloseButton",
 		Parent = header,
-		AnchorPoint = Vector2.new(1, 0),
-		Position = UDim2.new(1, 0, 0, 5),
-		Size = UDim2.fromOffset(32, 32),
+		AnchorPoint = Vector2.new(1, 0.5),
+		Position = UDim2.new(1, 0, 0.5, 0),
+		Size = UDim2.fromOffset(40, 40),
+		CornerRadius = 20,
 		ZIndex = 5,
-		Frost = { TintColor = COLORS.AccentPink },
 		Shadow = NO_SHADOW,
-		Interaction = CONTROL_INTERACTION,
-	})
+		Interaction = interaction(1.06, 0.94),
+	}))
 	trackElement(closeButton)
+	local closeLabel = findLabel(closeButton, "ButtonLabel")
+	if closeLabel then
+		closeLabel.TextSize = 15
+		closeLabel.Font = Enum.Font.GothamBold
+	end
 
 	-- Tab bar: one glass pill per tab, like the pills in the Pro demo.
 	local tabBar = create("Frame", {
 		Name = "Tabs",
-		Position = UDim2.fromOffset(0, 68),
-		Size = UDim2.new(1, 0, 0, 36),
+		Position = UDim2.fromOffset(TAB_EDGE, EDGE + HEADER_HEIGHT + 8),
+		Size = UDim2.new(1, -TAB_EDGE * 2, 0, TAB_HEIGHT),
 		BackgroundTransparency = 1,
 		Parent = scaler,
 	})
@@ -592,8 +745,8 @@ function Framework.CreateWindow(self, options)
 	-- Pages: each tab page is a glass panel that holds its glass controls.
 	local pages = create("Frame", {
 		Name = "Pages",
-		Position = UDim2.fromOffset(0, 112),
-		Size = UDim2.new(1, 0, 1, -112),
+		Position = UDim2.fromOffset(EDGE, PAGES_TOP),
+		Size = UDim2.new(1, -EDGE * 2, 1, -(PAGES_TOP + EDGE)),
 		BackgroundTransparency = 1,
 		Parent = scaler,
 	})
@@ -663,6 +816,7 @@ function Framework.CreateWindow(self, options)
 			tab._page.Visible = active
 			tab._panel:SetVisible(active)
 			tab._indicator.BackgroundTransparency = if active then 0 else 1
+			tab._highlight.BackgroundTransparency = if active then 0.86 else 1
 			tab._label.TextColor3 = if active then COLORS.Text else COLORS.TabIdle
 			tab._label.Font = if active then Enum.Font.GothamBold else Enum.Font.GothamMedium
 		end
@@ -683,12 +837,18 @@ function Framework.CreateWindow(self, options)
 		for _, entry in ipairs(window._tabs) do
 			total += entry._pillWidth
 		end
-		local available = width - 8 * (count - 1)
+		local available = (width - TAB_EDGE * 2) - 8 * (count - 1)
 		local fitAll = total > available
 		local equalWidth = math.max(20, math.floor(available / count))
 		for _, entry in ipairs(window._tabs) do
 			local targetWidth = if fitAll then math.min(entry._pillWidth, equalWidth) else entry._pillWidth
-			entry._pill:SetProperty("Size", UDim2.fromOffset(targetWidth, 36))
+			entry._pill:SetProperty("Size", UDim2.fromOffset(targetWidth, TAB_HEIGHT))
+			if entry._padding then
+				-- Narrow pills drop most of the side padding so the label keeps room.
+				local side = if targetWidth >= 72 then TAB_PADDING.Left else math.max(2, math.floor(targetWidth * 0.12))
+				entry._padding.PaddingLeft = UDim.new(0, side)
+				entry._padding.PaddingRight = UDim.new(0, side)
+			end
 		end
 	end
 
@@ -702,33 +862,48 @@ function Framework.CreateWindow(self, options)
 
 		-- Tab pill in the tab bar
 		local pillWidth = math.clamp(46 + #tabName * 8, 92, 220)
-		local tabButton = LiquidGlass.CreatePill(tabName, {
+		local tabButton = LiquidGlass.CreatePill(tabName, merge(TAB_THEME, {
 			Name = "Tab_" .. tabName,
 			Parent = tabBar,
 			AnchorPoint = Vector2.zero,
 			Position = UDim2.fromOffset(0, 0),
-			Size = UDim2.fromOffset(pillWidth, 36),
-			Frost = { TintColor = COLORS.AccentBlue },
+			Size = UDim2.fromOffset(pillWidth, TAB_HEIGHT),
+			CornerRadius = TAB_HEIGHT / 2,
+			ContentPadding = TAB_PADDING,
 			Shadow = NO_SHADOW,
 			Interaction = TUNED_INTERACTION,
 			onClick = function()
 				window:SelectTab(tab)
 			end,
-		})
+		}))
 		trackElement(tabButton)
 		tabButton:GetFrame().LayoutOrder = #self._tabs + 1
 		tab._pill = tabButton
 		tab._pillWidth = pillWidth
+		local pillContent = tabButton:GetFrame():FindFirstChild("ContentContainer")
+		tab._padding = if pillContent then pillContent:FindFirstChildOfClass("UIPadding") else nil
 
 		local tabContent = create("Frame", { Name = "TabContent", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1 })
+		local highlight = create("Frame", {
+			Name = "Highlight",
+			Size = UDim2.fromScale(1, 1),
+			Position = UDim2.fromScale(0, 0),
+			BackgroundColor3 = COLORS.AccentBlue,
+			BackgroundTransparency = 1,
+			BorderSizePixel = 0,
+			ZIndex = 1,
+			Parent = tabContent,
+		})
+		create("UICorner", { CornerRadius = UDim.new(0, 12) }).Parent = highlight
 		local indicator = create("Frame", {
 			Name = "Indicator",
 			AnchorPoint = Vector2.new(0.5, 1),
-			Position = UDim2.new(0.5, 0, 1, 0),
-			Size = UDim2.fromOffset(26, 3),
+			Position = UDim2.new(0.5, 0, 1, 3),
+			Size = UDim2.fromOffset(24, 3),
 			BackgroundColor3 = COLORS.Text,
 			BackgroundTransparency = 1,
 			BorderSizePixel = 0,
+			ZIndex = 2,
 			Parent = tabContent,
 		})
 		create("UICorner", { CornerRadius = UDim.new(1, 0) }).Parent = indicator
@@ -736,27 +911,32 @@ function Framework.CreateWindow(self, options)
 		local tabLabel = create("TextLabel", {
 			Name = "TabLabel",
 			Size = UDim2.fromScale(1, 1),
+			Position = UDim2.fromScale(0, 0),
 			BackgroundTransparency = 1,
 			Font = Enum.Font.GothamMedium,
 			Text = tabName,
 			TextColor3 = COLORS.TabIdle,
-			TextSize = 14,
+			TextSize = 13,
 			TextXAlignment = Enum.TextXAlignment.Center,
+			TextYAlignment = Enum.TextYAlignment.Center,
 			TextTruncate = Enum.TextTruncate.AtEnd,
+			ZIndex = 2,
 			Parent = tabContent,
 		})
 		tabButton:SetContent(tabContent)
 
-		-- Page panel built from the Pro Panel preset, like the panels and cards in the demo
-		local pagePanel = createPresetPanel(LiquidGlass.Presets.Panel, {
+		-- Page panel built from the Pro Panel preset, dark like the window.
+		local pagePanel = createPresetPanel(LiquidGlass.Presets.Panel, merge(PANEL_THEME, {
 			Name = "PagePanel_" .. tabName,
 			Parent = pages,
 			Size = UDim2.fromScale(1, 1),
 			Position = UDim2.fromOffset(0, 0),
 			AnchorPoint = Vector2.zero,
 			ZIndex = 1,
+			CornerRadius = 20,
+			ContentPadding = { Left = 6, Right = 6, Top = 8, Bottom = 8 },
 			Shadow = NO_SHADOW,
-		})
+		}))
 		trackElement(pagePanel)
 		pagePanel:GetFrame().Visible = false
 
@@ -771,14 +951,19 @@ function Framework.CreateWindow(self, options)
 			ScrollingDirection = Enum.ScrollingDirection.Y,
 			ScrollBarThickness = 3,
 			ScrollBarImageColor3 = COLORS.Text,
-			ScrollBarImageTransparency = 0.5,
+			ScrollBarImageTransparency = 0.6,
 			ClipsDescendants = true,
 			Visible = false,
 			Parent = pagePanel:GetContentFrame(),
 		})
+		addConnection(page:GetPropertyChangedSignal("CanvasPosition"):Connect(function()
+			if activeDropdown and activeDropdown.window == window then
+				activeDropdown.close()
+			end
+		end))
 		local pageContent = create("Frame", {
 			Name = "Content",
-			Size = UDim2.new(1, -6, 0, 0),
+			Size = UDim2.new(1, -4, 0, 0),
 			AutomaticSize = Enum.AutomaticSize.Y,
 			BackgroundTransparency = 1,
 			Parent = page,
@@ -788,14 +973,20 @@ function Framework.CreateWindow(self, options)
 			HorizontalAlignment = Enum.HorizontalAlignment.Left,
 			VerticalAlignment = Enum.VerticalAlignment.Top,
 			SortOrder = Enum.SortOrder.LayoutOrder,
-			Padding = UDim.new(0, 8),
+			Padding = UDim.new(0, 6),
 		}).Parent = pageContent
-		create("UIPadding", { PaddingBottom = UDim.new(0, 12) }).Parent = pageContent
+		create("UIPadding", {
+			PaddingTop = UDim.new(0, 4),
+			PaddingBottom = UDim.new(0, 14),
+			PaddingLeft = UDim.new(0, 8),
+			PaddingRight = UDim.new(0, 8),
+		}).Parent = pageContent
 
 		tab._page = page
 		tab._panel = pagePanel
 		tab._pageContent = pageContent
 		tab._indicator = indicator
+		tab._highlight = highlight
 		tab._label = tabLabel
 		tab._rowIndex = 0
 
@@ -814,16 +1005,16 @@ function Framework.CreateWindow(self, options)
 			})
 		end
 
-		local function addRowLabel(row, text)
+		local function addRowLabel(row, text, reserve)
 			return create("TextLabel", {
 				Name = "Label",
 				Position = UDim2.fromOffset(0, 0),
-				Size = UDim2.new(1, -244, 1, 0),
+				Size = UDim2.new(1, -(reserve or 244), 1, 0),
 				BackgroundTransparency = 1,
 				Font = Enum.Font.GothamMedium,
 				Text = text,
 				TextColor3 = COLORS.Label,
-				TextSize = 15,
+				TextSize = 14,
 				TextXAlignment = Enum.TextXAlignment.Left,
 				TextYAlignment = Enum.TextYAlignment.Center,
 				TextTruncate = Enum.TextTruncate.AtEnd,
@@ -840,7 +1031,7 @@ function Framework.CreateWindow(self, options)
 
 		-- Section / Divider / Label / Paragraph ----------------------------------------
 		function tab:CreateSection(sectionTitle)
-			local row = addRow(34, "SectionRow")
+			local row = addRow(32, "SectionRow")
 			create("TextLabel", {
 				Position = UDim2.fromOffset(0, 0),
 				Size = UDim2.new(1, 0, 1, -4),
@@ -848,20 +1039,28 @@ function Framework.CreateWindow(self, options)
 				Font = Enum.Font.GothamBold,
 				Text = tostring(sectionTitle or "Section"),
 				TextColor3 = COLORS.Text,
-				TextSize = 17,
+				TextSize = 15,
 				TextXAlignment = Enum.TextXAlignment.Left,
 				TextYAlignment = Enum.TextYAlignment.Bottom,
 				TextTruncate = Enum.TextTruncate.AtEnd,
 				Parent = row,
 			})
-			create("Frame", {
+			local line = create("Frame", {
 				Position = UDim2.new(0, 0, 1, -1),
 				Size = UDim2.new(1, 0, 0, 1),
-				BackgroundColor3 = COLORS.Text,
-				BackgroundTransparency = 0.65,
+				BackgroundColor3 = COLORS.AccentBlue,
+				BackgroundTransparency = 0,
 				BorderSizePixel = 0,
 				Parent = row,
 			})
+			create("UIGradient", {
+				Color = ColorSequence.new(COLORS.AccentBlue),
+				Transparency = NumberSequence.new({
+					NumberSequenceKeypoint.new(0, 0.3),
+					NumberSequenceKeypoint.new(0.55, 0.75),
+					NumberSequenceKeypoint.new(1, 1),
+				}),
+			}).Parent = line
 			local control = {}
 			function control:Destroy()
 				row:Destroy()
@@ -912,10 +1111,15 @@ function Framework.CreateWindow(self, options)
 
 		function tab:CreateParagraph(config)
 			config = config or {}
-			local row = addRow(64, "ParagraphRow")
+			-- Row width inside a page: window width minus the panel, page, and row padding.
+			local textWidth = math.max(120, width - 52)
+			local titleHeight = 20
+			local gap = 2
+			local row = addRow(titleHeight + gap + 18, "ParagraphRow")
 			local titleLabel = create("TextLabel", {
+				Name = "Title",
 				Position = UDim2.fromOffset(0, 0),
-				Size = UDim2.new(1, 0, 0, 20),
+				Size = UDim2.new(1, 0, 0, titleHeight),
 				BackgroundTransparency = 1,
 				Font = Enum.Font.GothamBold,
 				Text = tostring(config.Title or ""),
@@ -926,8 +1130,9 @@ function Framework.CreateWindow(self, options)
 				Parent = row,
 			})
 			local contentLabel = create("TextLabel", {
-				Position = UDim2.fromOffset(0, 22),
-				Size = UDim2.new(1, 0, 0, 40),
+				Name = "Content",
+				Position = UDim2.fromOffset(0, titleHeight + gap),
+				Size = UDim2.new(1, 0, 0, 18),
 				BackgroundTransparency = 1,
 				Font = Enum.Font.Gotham,
 				Text = tostring(config.Content or ""),
@@ -938,6 +1143,14 @@ function Framework.CreateWindow(self, options)
 				TextYAlignment = Enum.TextYAlignment.Top,
 				Parent = row,
 			})
+			local function resize()
+				local textHeight = measureWrappedHeight(contentLabel.Text, Enum.Font.Gotham, 13, textWidth)
+				local top = if titleLabel.Text ~= "" then titleHeight + gap else 0
+				contentLabel.Position = UDim2.fromOffset(0, top)
+				contentLabel.Size = UDim2.new(1, 0, 0, textHeight)
+				row.Size = UDim2.new(1, 0, 0, top + textHeight + 2)
+			end
+			resize()
 			local control = {}
 			function control:Set(newConfig)
 				newConfig = newConfig or {}
@@ -947,6 +1160,7 @@ function Framework.CreateWindow(self, options)
 				if newConfig.Content ~= nil then
 					contentLabel.Text = tostring(newConfig.Content)
 				end
+				resize()
 			end
 			function control:Destroy()
 				row:Destroy()
@@ -958,23 +1172,28 @@ function Framework.CreateWindow(self, options)
 		function tab:CreateButton(config)
 			config = config or {}
 			local name = tostring(config.Name or "Button")
-			local row = addRow(46, "ButtonRow")
-			addRowLabel(row, name)
+			local row = addRow(44, "ButtonRow")
+			addRowLabel(row, name, 132)
 			local element = LiquidGlass.CreateButton(tostring(config.ButtonText or "Run"), function()
 				if config.Callback then
 					config.Callback()
 				end
-			end, {
+			end, merge(BUTTON_THEME, {
 				Name = "Button_" .. name,
 				Parent = row,
 				AnchorPoint = RIGHT_ANCHOR,
 				Position = RIGHT_POSITION,
-				Size = UDim2.fromOffset(110, 36),
-				Frost = { TintColor = COLORS.AccentBlue },
+				Size = UDim2.fromOffset(112, 36),
+				CornerRadius = 14,
 				Shadow = NO_SHADOW,
 				Interaction = CONTROL_INTERACTION,
-			})
+			}))
 			trackElement(element)
+			local label = findLabel(element, "ButtonLabel")
+			if label then
+				label.TextSize = 14
+				label.TextTruncate = Enum.TextTruncate.AtEnd
+			end
 			local control = {}
 			function control:Destroy()
 				element:Destroy()
@@ -989,64 +1208,79 @@ function Framework.CreateWindow(self, options)
 			local name = tostring(config.Name or "Toggle")
 			local flag = config.Flag
 			local state = config.Default == true
-			local row = addRow(46, "ToggleRow")
-			addRowLabel(row, name)
+			local row = addRow(44, "ToggleRow")
+			addRowLabel(row, name, 100)
 
 			local control
-			local toggle = LiquidGlass.new({
+			local toggle = LiquidGlass.new(merge(CONTROL_THEME, {
 				Name = "Toggle_" .. name,
 				Parent = row,
 				AnchorPoint = RIGHT_ANCHOR,
 				Position = RIGHT_POSITION,
 				Size = UDim2.fromOffset(76, 36),
 				CornerRadius = 18,
-				Frost = { Intensity = 0.85, Tint = Color3.fromRGB(225, 238, 255), TintOpacity = 0.22, NoiseOpacity = 0.015 },
-				Chromatic = { Enabled = false },
 				Shadow = NO_SHADOW,
-				Interaction = { HoverScale = 1.04, PressScale = 0.96, ElasticEnabled = false },
+				Interaction = interaction(1.03, 0.97),
 				onClick = function()
 					control:Set(not state, false)
 				end,
-			})
+			}))
 			trackElement(toggle)
 
 			local toggleContent = create("Frame", { Name = "ToggleContent", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1 })
+			local track = create("Frame", {
+				Name = "Track",
+				Size = UDim2.fromScale(1, 1),
+				Position = UDim2.fromScale(0, 0),
+				BackgroundColor3 = COLORS.AccentGreen,
+				BackgroundTransparency = 1,
+				BorderSizePixel = 0,
+				Parent = toggleContent,
+			})
+			create("UICorner", { CornerRadius = UDim.new(1, 0) }).Parent = track
 			local knob = create("Frame", {
 				Name = "Knob",
-				Position = UDim2.fromOffset(0, 1),
-				Size = UDim2.fromOffset(18, 18),
-				BackgroundColor3 = Color3.fromRGB(240, 245, 255),
+				Position = UDim2.fromOffset(2, 2),
+				Size = UDim2.fromOffset(16, 16),
+				BackgroundColor3 = Color3.fromRGB(206, 216, 232),
 				BorderSizePixel = 0,
 				Parent = toggleContent,
 			})
 			create("UICorner", { CornerRadius = UDim.new(1, 0) }).Parent = knob
 			local stateLabel = create("TextLabel", {
 				Name = "State",
-				Position = UDim2.fromOffset(26, 3),
-				Size = UDim2.fromOffset(24, 14),
+				Position = UDim2.fromOffset(22, 2),
+				Size = UDim2.fromOffset(28, 16),
 				BackgroundTransparency = 1,
 				Font = Enum.Font.GothamBold,
 				Text = "Off",
 				TextColor3 = COLORS.Label,
 				TextSize = 10,
 				TextXAlignment = Enum.TextXAlignment.Center,
+				TextYAlignment = Enum.TextYAlignment.Center,
 				Parent = toggleContent,
 			})
 			toggle:SetContent(toggleContent)
 
 			local function applyVisual(animate)
-				local targetPosition = if state then UDim2.fromOffset(34, 1) else UDim2.fromOffset(0, 1)
-				local targetColor = if state then COLORS.Selected else Color3.fromRGB(240, 245, 255)
+				local targetPosition = if state then UDim2.fromOffset(34, 2) else UDim2.fromOffset(2, 2)
+				local targetColor = if state then Color3.fromRGB(255, 255, 255) else Color3.fromRGB(206, 216, 232)
+				local targetTrack = if state then 0.78 else 1
 				stateLabel.Text = if state then "On" else "Off"
-				stateLabel.Position = if state then UDim2.fromOffset(2, 3) else UDim2.fromOffset(26, 3)
+				stateLabel.Position = if state then UDim2.fromOffset(4, 2) else UDim2.fromOffset(22, 2)
 				if animate then
-					TweenService:Create(knob, TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+					local tweenInfo = TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+					TweenService:Create(knob, tweenInfo, {
 						Position = targetPosition,
 						BackgroundColor3 = targetColor,
+					}):Play()
+					TweenService:Create(track, tweenInfo, {
+						BackgroundTransparency = targetTrack,
 					}):Play()
 				else
 					knob.Position = targetPosition
 					knob.BackgroundColor3 = targetColor
+					track.BackgroundTransparency = targetTrack
 				end
 			end
 
@@ -1120,7 +1354,7 @@ function Framework.CreateWindow(self, options)
 				Font = Enum.Font.GothamMedium,
 				Text = name,
 				TextColor3 = COLORS.Label,
-				TextSize = 15,
+				TextSize = 14,
 				TextXAlignment = Enum.TextXAlignment.Left,
 				TextYAlignment = Enum.TextYAlignment.Center,
 				TextTruncate = Enum.TextTruncate.AtEnd,
@@ -1141,28 +1375,37 @@ function Framework.CreateWindow(self, options)
 			})
 
 			local control
-			local slider = LiquidGlass.new({
+			local slider = LiquidGlass.new(merge(SLIDER_THEME, {
 				Name = "Slider_" .. name,
 				Parent = row,
 				AnchorPoint = RIGHT_ANCHOR,
 				Position = RIGHT_POSITION,
 				Size = UDim2.fromOffset(220, 28),
 				CornerRadius = 14,
-				Frost = { Intensity = 0.8, Tint = Color3.fromRGB(190, 220, 255), TintOpacity = 0.18, NoiseOpacity = 0.02 },
-				Chromatic = { Enabled = false },
 				Shadow = NO_SHADOW,
-				Interaction = { HoverScale = 1.02, PressScale = 0.99, ElasticEnabled = false },
-			})
+				Interaction = interaction(1, 1),
+			}))
 			trackElement(slider)
 
 			local sliderContent = create("Frame", { Name = "SliderContent", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1 })
+			local track = create("Frame", {
+				Name = "Track",
+				AnchorPoint = Vector2.new(0, 0.5),
+				Position = UDim2.fromScale(0, 0.5),
+				Size = UDim2.new(1, 0, 0, 4),
+				BackgroundColor3 = Color3.fromRGB(255, 255, 255),
+				BackgroundTransparency = 0.84,
+				BorderSizePixel = 0,
+				Parent = sliderContent,
+			})
+			create("UICorner", { CornerRadius = UDim.new(1, 0) }).Parent = track
 			local fill = create("Frame", {
 				Name = "Fill",
 				AnchorPoint = Vector2.new(0, 0.5),
 				Position = UDim2.fromScale(0, 0.5),
 				Size = UDim2.new(0, 0, 0, 4),
 				BackgroundColor3 = COLORS.AccentBlue,
-				BackgroundTransparency = 0.1,
+				BackgroundTransparency = 0.05,
 				BorderSizePixel = 0,
 				Parent = sliderContent,
 			})
@@ -1442,7 +1685,7 @@ function Framework.CreateWindow(self, options)
 				x = math.clamp(x, 4, math.max(4, width - popupWidth - 4))
 				y = math.clamp(y, 4, math.max(4, height - popupHeight - 4))
 
-				popup = createStaticPanel({
+				popup = createStaticPanel(merge(darkGlass(COLORS.AccentPurple, { Mix = 0.18 }), {
 					Name = "DropdownPopup",
 					Parent = scaler,
 					Size = UDim2.fromOffset(popupWidth, popupHeight),
@@ -1450,10 +1693,9 @@ function Framework.CreateWindow(self, options)
 					AnchorPoint = Vector2.zero,
 					ZIndex = 50,
 					CornerRadius = 14,
-					Frost = { Intensity = 0.8, Tint = Color3.fromRGB(240, 244, 255), TintOpacity = 0.14, NoiseOpacity = 0.02 },
-					Chromatic = { Enabled = false },
+					ContentPadding = POPUP_PADDING,
 					Shadow = NO_SHADOW,
-				})
+				}))
 
 				local popupContent = create("Frame", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1 })
 				local scroll = create("ScrollingFrame", {
@@ -1486,19 +1728,20 @@ function Framework.CreateWindow(self, options)
 
 				for index, option in ipairs(options) do
 					local isSelected = if multi then selectedSet[option] == true else selected == option
-					local pill = LiquidGlass.CreatePill(option, {
+					local pill = LiquidGlass.CreatePill(option, merge(TAB_THEME, {
 						Name = "Option_" .. option,
 						Parent = list,
 						AnchorPoint = Vector2.zero,
 						Position = UDim2.fromOffset(0, 0),
-						Size = UDim2.new(1, -4, 0, optionHeight),
-						Frost = { TintColor = Color3.fromRGB(140, 185, 255) },
+						Size = UDim2.new(1, 0, 0, optionHeight),
+						CornerRadius = 10,
+						ContentPadding = OPTION_PADDING,
 						Shadow = NO_SHADOW,
 						Interaction = TUNED_INTERACTION,
 						onClick = function()
 							selectOption(option)
 						end,
-					})
+					}))
 					pill:GetFrame().LayoutOrder = index
 					local pillLabel = findLabel(pill, "PillLabel")
 					if pillLabel then
@@ -1512,6 +1755,14 @@ function Framework.CreateWindow(self, options)
 					control = control,
 					close = closePopup,
 					window = window,
+					onWheel = function()
+						-- The wheel scrolls the option list while the pointer is over it.
+						local point = UserInputService:GetMouseLocation()
+						if popup and pointInFrame(popup:GetFrame(), point) then
+							return
+						end
+						closePopup()
+					end,
 					onPress = function(input)
 						local point = pointerFromInput(input)
 						-- Presses inside the popup belong to its options. Presses on the
@@ -1537,22 +1788,22 @@ function Framework.CreateWindow(self, options)
 
 			header = LiquidGlass.CreateButton(displayText(), function()
 				togglePopup()
-			end, {
+			end, merge(PURPLE_THEME, {
 				Name = "Dropdown_" .. name,
 				Parent = row,
 				AnchorPoint = RIGHT_ANCHOR,
 				Position = RIGHT_POSITION,
 				Size = UDim2.fromOffset(220, 40),
-				Frost = { TintColor = COLORS.AccentPurple },
+				CornerRadius = 14,
 				Shadow = NO_SHADOW,
 				Interaction = CONTROL_INTERACTION,
-			})
+			}))
 			trackElement(header)
 			headerLabel = findLabel(header, "ButtonLabel")
 			if headerLabel then
 				headerLabel.TextXAlignment = Enum.TextXAlignment.Left
 				headerLabel.TextTruncate = Enum.TextTruncate.AtEnd
-				headerLabel.TextSize = 14
+				headerLabel.TextSize = 13
 			end
 
 			control = {}
@@ -1616,21 +1867,19 @@ function Framework.CreateWindow(self, options)
 			local name = tostring(config.Name or "Input")
 			local flag = config.Flag
 			local lastValue = tostring(config.Default or "")
-			local row = addRow(46, "InputRow")
+			local row = addRow(44, "InputRow")
 			addRowLabel(row, name)
 
-			local input = LiquidGlass.new({
+			local input = LiquidGlass.new(merge(CONTROL_THEME, {
 				Name = "Input_" .. name,
 				Parent = row,
 				AnchorPoint = RIGHT_ANCHOR,
 				Position = RIGHT_POSITION,
 				Size = UDim2.fromOffset(220, 40),
 				CornerRadius = 12,
-				Frost = { Intensity = 0.8, Tint = Color3.fromRGB(150, 200, 255), TintOpacity = 0.15, NoiseOpacity = 0.02 },
-				Chromatic = { Enabled = false },
 				Shadow = NO_SHADOW,
-				Interaction = { HoverScale = 1.02, PressScale = 1, ElasticEnabled = false },
-			})
+				Interaction = interaction(1, 1),
+			}))
 			trackElement(input)
 
 			local inputContent = create("Frame", { Name = "InputContent", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1 })
@@ -1643,7 +1892,7 @@ function Framework.CreateWindow(self, options)
 				PlaceholderText = tostring(config.Placeholder or "Type here..."),
 				PlaceholderColor3 = COLORS.TextMuted,
 				TextColor3 = COLORS.Text,
-				TextSize = 14,
+				TextSize = 13,
 				TextXAlignment = Enum.TextXAlignment.Left,
 				TextYAlignment = Enum.TextYAlignment.Center,
 				ClearTextOnFocus = false,
@@ -1715,8 +1964,8 @@ function Framework.CreateWindow(self, options)
 			local name = tostring(config.Name or "Keybind")
 			local flag = config.Flag
 			local key = config.Default
-			local row = addRow(46, "KeybindRow")
-			addRowLabel(row, name)
+			local row = addRow(44, "KeybindRow")
+			addRowLabel(row, name, 164)
 
 			local control
 			local button = nil
@@ -1756,16 +2005,16 @@ function Framework.CreateWindow(self, options)
 				if label then
 					label.Text = "Press a key..."
 				end
-			end, {
+			end, merge(PINK_THEME, {
 				Name = "Keybind_" .. name,
 				Parent = row,
 				AnchorPoint = RIGHT_ANCHOR,
 				Position = RIGHT_POSITION,
 				Size = UDim2.fromOffset(140, 36),
-				Frost = { TintColor = COLORS.AccentPink },
+				CornerRadius = 14,
 				Shadow = NO_SHADOW,
 				Interaction = CONTROL_INTERACTION,
-			})
+			}))
 			trackElement(button)
 			local buttonLabel = findLabel(button, "ButtonLabel")
 			if buttonLabel then
@@ -1840,8 +2089,16 @@ function Framework.CreateWindow(self, options)
 		visible = visible == true
 		self._visible = visible
 		scaler.Visible = visible
-		if not visible and activeDropdown and activeDropdown.window == self then
-			activeDropdown.close()
+		if not visible then
+			if activeDropdown and activeDropdown.window == self then
+				activeDropdown.close()
+			end
+			-- Clear hover and press state so no control stays lit while hidden.
+			for _, element in ipairs(self._elements) do
+				if element.ClearInteractionState then
+					element:ClearInteractionState()
+				end
+			end
 		end
 	end
 
