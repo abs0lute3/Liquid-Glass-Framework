@@ -18,7 +18,7 @@
       Framework:Notify({ Title, Text, Duration, Color }) -> Notification
       Framework:GetFlag(name), Framework:SetFlag(name, value), Framework:GetFlags()
       Framework.LiquidGlass -> the LiquidGlassPro library table
-      Framework.Version  -> "1.1.0"
+      Framework.Version  -> "1.2.0"
 
     Window methods:
       Window:CreateTab(name) -> Tab
@@ -39,6 +39,11 @@
 
     Controls return an object with :Destroy(). Toggle, slider, dropdown, input and
     keybind also have :Get() and :Set(value, silent?). Labels use :SetText, paragraphs use :Set.
+
+    Animations:
+      Windows fade and scale in and out. The tab selection slides between tabs and
+      the new page fades in. Toggles, sliders, dropdowns, inputs, notifications and
+      the close button use short ease-out animations.
 ]]
 
 --// 1. Load LiquidGlassPro ------------------------------------------------------
@@ -116,22 +121,22 @@ local playerGui = player:WaitForChild("PlayerGui")
 --// 2. Shared state and helpers -------------------------------------------------
 
 local Framework = {}
-Framework.Version = "1.1.0"
+Framework.Version = "1.2.0"
 Framework.LiquidGlass = LiquidGlass
 
+-- Neutral dark palette, close to the Apple dark interface colors. Color is used
+-- only where it has a meaning: blue for focus and selection, green for switches.
 local COLORS = {
-	Text = Color3.fromRGB(246, 249, 255),
-	Label = Color3.fromRGB(226, 234, 246),
-	TextSoft = Color3.fromRGB(190, 202, 224),
-	TextMuted = Color3.fromRGB(138, 152, 178),
-	TabIdle = Color3.fromRGB(184, 196, 220),
-	AccentBlue = Color3.fromRGB(126, 186, 255),
-	AccentPurple = Color3.fromRGB(180, 158, 255),
-	AccentPink = Color3.fromRGB(255, 140, 186),
-	AccentGreen = Color3.fromRGB(104, 230, 176),
-	Selected = Color3.fromRGB(116, 236, 172),
-	Backdrop = Color3.fromRGB(2, 3, 5),
-	GlassDeep = Color3.fromRGB(8, 10, 15),
+	Text = Color3.fromRGB(245, 245, 247),
+	Label = Color3.fromRGB(232, 232, 236),
+	TextSoft = Color3.fromRGB(168, 168, 173),
+	TextMuted = Color3.fromRGB(118, 118, 123),
+	TabIdle = Color3.fromRGB(152, 152, 157),
+	Accent = Color3.fromRGB(10, 132, 255),
+	Green = Color3.fromRGB(48, 209, 88),
+	Backdrop = Color3.fromRGB(0, 0, 0),
+	GlassDeep = Color3.fromRGB(12, 12, 14),
+	Sep = Color3.fromRGB(255, 255, 255),
 }
 
 local NO_SHADOW = { Enabled = false }
@@ -160,10 +165,10 @@ local STATIC_INTERACTION = {
 	FollowIntensity = 0,
 	ContentFollowIntensity = 0,
 }
-local CONTROL_INTERACTION = interaction(1.02, 0.97)
-local TUNED_INTERACTION = interaction(1.02, 0.98)
+local CONTROL_INTERACTION = interaction(1.02, 0.96)
+local OPTION_INTERACTION = interaction(1.01, 0.99)
 
---// Dark glass theme ------------------------------------------------------------
+--// Theme ------------------------------------------------------------------------
 
 local function merge(base, overrides)
 	local result = table.clone(base)
@@ -181,69 +186,81 @@ local function merge(base, overrides)
 	return result
 end
 
-local function accentTint(accent, mix)
-	return COLORS.GlassDeep:Lerp(accent, mix)
-end
-
-local function borderStops(accent)
+-- A thin white rim that is a little brighter in the middle of each edge.
+local function glassStops(edge, center)
+	edge = edge or 0.87
+	center = center or math.max(0.5, edge - 0.18)
+	local side = (edge + center) / 2
 	return {
-		{ Position = 0, Color = accent, Transparency = 0.92 },
-		{ Position = 0.3, Color = accent, Transparency = 0.62 },
-		{ Position = 0.5, Color = accent, Transparency = 0.32 },
-		{ Position = 0.7, Color = accent, Transparency = 0.62 },
-		{ Position = 1, Color = accent, Transparency = 0.92 },
+		{ Position = 0, Color = COLORS.Sep, Transparency = edge },
+		{ Position = 0.3, Color = COLORS.Sep, Transparency = side },
+		{ Position = 0.5, Color = COLORS.Sep, Transparency = center },
+		{ Position = 0.7, Color = COLORS.Sep, Transparency = side },
+		{ Position = 1, Color = COLORS.Sep, Transparency = edge },
 	}
 end
 
--- Dark glass: a near-black base, a dark colored tint, and an accent rim.
-local function darkGlass(accent, options)
+-- Neutral dark glass: a near-black base, a gray frost tint, and a white rim.
+local function darkGlass(options)
 	options = options or {}
-	accent = accent or COLORS.AccentBlue
 	local panel = options.Panel == true
+	local tint = options.Tint or (if panel then Color3.fromRGB(22, 22, 25) else Color3.fromRGB(38, 38, 42))
 	return {
 		Frost = {
 			Intensity = 0.8,
-			Tint = accentTint(accent, options.Mix or (if panel then 0.08 else 0.2)),
-			TintOpacity = options.TintOpacity or (if panel then 0.84 else 0.6),
-			NoiseOpacity = 0.015,
+			Tint = tint,
+			TintOpacity = options.TintOpacity or (if panel then 0.86 else 0.62),
+			NoiseOpacity = 0.012,
 			Layers = 2,
 		},
 		Background = {
 			Color = COLORS.GlassDeep,
-			Transparency = options.Behind or (if panel then 0.12 else 0.42),
+			Transparency = options.Behind or (if panel then 0.1 else 0.35),
 			GradientEnabled = false,
 		},
 		Depth = {
-			TopGlowOpacity = if panel then 0.06 else 0.09,
-			BottomShadowOpacity = 0.24,
-			InnerGlowOpacity = 0.05,
+			Enabled = true,
+			TopGlowColor = COLORS.Sep,
+			TopGlowOpacity = if panel then 0.05 else 0.07,
+			BottomShadowColor = COLORS.Backdrop,
+			BottomShadowOpacity = 0.2,
+			InnerGlowColor = COLORS.Sep,
+			InnerGlowOpacity = 0.035,
 		},
 		BorderGradient = {
 			Enabled = true,
 			Thickness = 1,
-			Colors = borderStops(accent),
+			Colors = glassStops(options.Edge, options.Shine),
 		},
 		Chromatic = if panel
-			then { Enabled = true, Intensity = 0.6, Opacity = 0.08 }
+			then { Enabled = true, Intensity = 0.35, Opacity = 0.05 }
 			else { Enabled = false },
 		Refraction = if panel
-			then { Enabled = true, Intensity = 6, EdgeWidth = 18, Layers = 2 }
+			then { Enabled = true, Intensity = 5, EdgeWidth = 16, Layers = 2 }
 			else { Enabled = false },
 	}
 end
 
-local PANEL_THEME = darkGlass(COLORS.AccentBlue, { Panel = true, Mix = 0.07 })
-local BUTTON_THEME = darkGlass(COLORS.AccentBlue, { Mix = 0.2 })
-local TAB_THEME = darkGlass(COLORS.AccentBlue, { Mix = 0.14 })
-local CONTROL_THEME = darkGlass(COLORS.AccentBlue, { Mix = 0.1 })
-local SLIDER_THEME = darkGlass(COLORS.AccentBlue, { Mix = 0.16 })
-local PURPLE_THEME = darkGlass(COLORS.AccentPurple, { Mix = 0.24 })
-local PINK_THEME = darkGlass(COLORS.AccentPink, { Mix = 0.26 })
+local PANEL_THEME = darkGlass({ Panel = true })
+local HEADER_THEME = darkGlass({ Panel = true, Tint = Color3.fromRGB(26, 26, 29), Edge = 0.86 })
+local TABBAR_THEME = darkGlass({ Panel = true, Tint = Color3.fromRGB(30, 30, 33), TintOpacity = 0.78, Behind = 0.2, Edge = 0.88 })
+local BUTTON_THEME = darkGlass({ Tint = Color3.fromRGB(58, 58, 64), TintOpacity = 0.58, Behind = 0.3, Edge = 0.84, Shine = 0.68 })
+local FIELD_THEME = darkGlass({ Tint = Color3.fromRGB(34, 34, 38), TintOpacity = 0.64, Behind = 0.32, Edge = 0.86 })
+local OPTION_THEME = darkGlass({ Tint = Color3.fromRGB(48, 48, 54), TintOpacity = 0.5, Behind = 0.4, Edge = 0.88 })
+local POPUP_THEME = darkGlass({ Panel = true, Tint = Color3.fromRGB(32, 32, 36), TintOpacity = 0.84, Behind = 0.14 })
+local NOTIFY_THEME = darkGlass({ Panel = true, Tint = Color3.fromRGB(30, 30, 34), TintOpacity = 0.84, Behind = 0.14 })
+local CLOSE_THEME = darkGlass({ Tint = Color3.fromRGB(56, 56, 62), TintOpacity = 0.55, Behind = 0.3, Edge = 0.86 })
 
-local TAB_PADDING = { Left = 8, Right = 8, Top = 3, Bottom = 3 }
-local POPUP_PADDING = { Left = 8, Right = 8, Top = 8, Bottom = 8 }
+local POPUP_PADDING = { Left = 6, Right = 6, Top = 6, Bottom = 6 }
 local OPTION_PADDING = { Left = 10, Right = 10, Top = 0, Bottom = 0 }
 local CARD_PADDING = { Left = 14, Right = 14, Top = 10, Bottom = 10 }
+
+-- Notifications sit 16 px from the screen edge. Each card slides in from
+-- 28 px to the right, inside a fade layer that reaches 12 px past the screen
+-- edge, because a canvas group clips its content to its own bounds.
+local NOTIFY_WIDTH = 320
+local NOTIFY_SLIDE = 28
+local NOTIFY_EDGE = 16
 
 local flags = {}
 local flagControls = {}
@@ -261,6 +278,13 @@ local function create(className, properties)
 		instance[key] = value
 	end
 	return instance
+end
+
+-- Play a short tween and return it so the caller can cancel it.
+local function tweenProperty(instance, duration, style, direction, goals)
+	local tween = TweenService:Create(instance, TweenInfo.new(duration, style, direction), goals)
+	tween:Play()
+	return tween
 end
 
 local function getScreenGui()
@@ -401,8 +425,8 @@ function Framework.Notify(self, options)
 		notificationArea = create("Frame", {
 			Name = "Notifications",
 			AnchorPoint = Vector2.new(1, 0),
-			Position = UDim2.new(1, -16, 0, 16),
-			Size = UDim2.fromOffset(320, 10),
+			Position = UDim2.new(1, NOTIFY_SLIDE - NOTIFY_EDGE, 0, NOTIFY_EDGE),
+			Size = UDim2.fromOffset(NOTIFY_WIDTH + NOTIFY_SLIDE, 10),
 			AutomaticSize = Enum.AutomaticSize.Y,
 			BackgroundTransparency = 1,
 			ZIndex = 100,
@@ -421,25 +445,43 @@ function Framework.Notify(self, options)
 	local text = tostring(options.Text or options.Content or "")
 	local duration = tonumber(options.Duration) or 4
 
-	local cardWidth = 320
+	local cardWidth = NOTIFY_WIDTH
 	local padLeft, padRight, padTop, padBottom = 14, 14, 10, 10
-	local titleHeight = 20
+	local titleHeight = 18
 	local textHeight = measureWrappedHeight(text, Enum.Font.Gotham, 13, cardWidth - padLeft - padRight)
-	local cardHeight = math.max(64, padTop + titleHeight + 2 + textHeight + padBottom)
+	local cardHeight = math.max(58, padTop + titleHeight + 2 + textHeight + padBottom)
+
+	local theme = NOTIFY_THEME
+	if typeof(options.Color) == "Color3" then
+		theme = merge(NOTIFY_THEME, {
+			Frost = { Tint = COLORS.GlassDeep:Lerp(options.Color, 0.2) },
+		})
+	end
 
 	notificationOrder += 1
-	local card = createStaticPanel(merge(darkGlass(options.Color or COLORS.AccentBlue, { Mix = 0.24 }), {
-		Name = "Notification",
+	-- The row is a canvas group, so the card can fade as one piece while it
+	-- slides in from the right. The list layout moves the row, not the card.
+	local row = create("CanvasGroup", {
+		Name = "NotificationRow",
 		Parent = notificationArea,
+		Size = UDim2.fromOffset(cardWidth + NOTIFY_SLIDE, cardHeight),
+		BackgroundTransparency = 1,
+		GroupTransparency = 1,
+		LayoutOrder = notificationOrder,
+		ZIndex = 100,
+	})
+	local card = createStaticPanel(merge(theme, {
+		Name = "Notification",
+		Parent = row,
 		Size = UDim2.fromOffset(cardWidth, cardHeight),
-		Position = UDim2.fromOffset(0, 0),
+		Position = UDim2.fromOffset(NOTIFY_SLIDE, 0),
 		AnchorPoint = Vector2.zero,
 		ZIndex = 100,
-		CornerRadius = 16,
+		CornerRadius = 14,
 		ContentPadding = CARD_PADDING,
 		Shadow = NO_SHADOW,
 	}))
-	card:GetFrame().LayoutOrder = notificationOrder
+	local cardFrame = card:GetFrame()
 
 	local content = create("Frame", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1 })
 	create("TextLabel", {
@@ -450,7 +492,7 @@ function Framework.Notify(self, options)
 		Font = Enum.Font.GothamBold,
 		Text = title,
 		TextColor3 = COLORS.Text,
-		TextSize = 15,
+		TextSize = 14,
 		TextXAlignment = Enum.TextXAlignment.Left,
 		TextTruncate = Enum.TextTruncate.AtEnd,
 		Parent = content,
@@ -471,16 +513,45 @@ function Framework.Notify(self, options)
 	})
 	card:SetContent(content)
 
+	-- Slide in and fade in.
+	local fadeTween = tweenProperty(row, 0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.Out, { GroupTransparency = 0 })
+	local slideTween = tweenProperty(cardFrame, 0.42, Enum.EasingStyle.Quint, Enum.EasingDirection.Out, { Position = UDim2.fromOffset(0, 0) })
+
 	local notification = { Element = card, Closed = false }
 	function notification:Close()
 		if self.Closed then
 			return
 		end
 		self.Closed = true
-		card:Destroy()
-		if options.OnClose then
-			pcall(options.OnClose)
+		if fadeTween then
+			fadeTween:Cancel()
 		end
+		if slideTween then
+			slideTween:Cancel()
+		end
+		local cleaned = false
+		local function cleanup()
+			if cleaned then
+				return
+			end
+			cleaned = true
+			card:Destroy()
+			if row.Parent then
+				row:Destroy()
+			end
+			if options.OnClose then
+				pcall(options.OnClose)
+			end
+		end
+		-- Slide out to the right and fade out, then remove the row.
+		fadeTween = tweenProperty(row, 0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.In, { GroupTransparency = 1 })
+		slideTween = tweenProperty(cardFrame, 0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.In, { Position = UDim2.fromOffset(NOTIFY_SLIDE, 0) })
+		fadeTween.Completed:Connect(function(state)
+			if state == Enum.PlaybackState.Completed then
+				cleanup()
+			end
+		end)
+		task.delay(0.3, cleanup)
 	end
 
 	if duration > 0 then
@@ -564,15 +635,13 @@ function Framework.CreateWindow(self, options)
 	local scalerScale = create("UIScale", { Scale = 1 })
 	scalerScale.Parent = scaler
 
-	local scale = 1
-	local function updateScale()
+	local function computeFit()
 		local camera = workspace.CurrentCamera
 		local viewport = if camera then camera.ViewportSize else Vector2.new(1280, 720)
-		local fit = math.min(viewport.X / (width + 48), viewport.Y / (height + 48))
-		scale = math.clamp(fit, 0.35, 1.15)
-		scalerScale.Scale = scale
+		return math.clamp(math.min(viewport.X / (width + 48), viewport.Y / (height + 48)), 0.35, 1.15)
 	end
-	updateScale()
+	local baseScale = computeFit()
+	scalerScale.Scale = baseScale
 
 	-- Backdrop: a solid black plate behind every glass piece. It gives the window
 	-- one clear shape and keeps the text readable over bright game scenes.
@@ -590,10 +659,26 @@ function Framework.CreateWindow(self, options)
 	create("UICorner", { CornerRadius = UDim.new(0, 26) }).Parent = backdrop
 	create("UIStroke", {
 		ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
-		Color = Color3.fromRGB(255, 255, 255),
+		Color = COLORS.Sep,
 		Thickness = 1,
 		Transparency = 0.88,
 	}).Parent = backdrop
+
+	-- Curtain: a black plate above the window that fades away when the window
+	-- opens and fades back when it closes. It never takes input.
+	local curtain = create("Frame", {
+		Name = "Curtain",
+		Size = UDim2.fromScale(1, 1),
+		Position = UDim2.fromOffset(0, 0),
+		AnchorPoint = Vector2.zero,
+		BackgroundColor3 = COLORS.Backdrop,
+		BackgroundTransparency = 0,
+		BorderSizePixel = 0,
+		ZIndex = 500,
+		Active = false,
+		Parent = scaler,
+	})
+	create("UICorner", { CornerRadius = UDim.new(0, 26) }).Parent = curtain
 
 	local window = {}
 	window.Name = title
@@ -623,9 +708,90 @@ function Framework.CreateWindow(self, options)
 		return connection
 	end
 
+	-- Open and close animation state. Each change gets a token, so a late
+	-- callback from an old animation never hides or destroys a shown window.
+	local animToken = 0
+	local animating = false
+	local scaleTween = nil
+	local curtainTween = nil
+
+	local function updateScale()
+		baseScale = computeFit()
+		if not animating then
+			scalerScale.Scale = baseScale
+		end
+	end
 	local camera = workspace.CurrentCamera
 	if camera then
 		addConnection(camera:GetPropertyChangedSignal("ViewportSize"):Connect(updateScale))
+	end
+
+	local function playOpen(token, instant)
+		animToken = token
+		animating = not instant
+		scaler.Visible = true
+		if scaleTween then
+			scaleTween:Cancel()
+			scaleTween = nil
+		end
+		if curtainTween then
+			curtainTween:Cancel()
+			curtainTween = nil
+		end
+		if instant then
+			scalerScale.Scale = baseScale
+			curtain.BackgroundTransparency = 1
+			return
+		end
+		scalerScale.Scale = baseScale * 0.96
+		curtain.BackgroundTransparency = 0
+		scaleTween = tweenProperty(scalerScale, 0.42, Enum.EasingStyle.Quint, Enum.EasingDirection.Out, { Scale = baseScale })
+		curtainTween = tweenProperty(curtain, 0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.Out, { BackgroundTransparency = 1 })
+		scaleTween.Completed:Connect(function(state)
+			if token ~= animToken then
+				return
+			end
+			if state == Enum.PlaybackState.Completed then
+				animating = false
+				scalerScale.Scale = baseScale
+				curtain.BackgroundTransparency = 1
+			end
+		end)
+	end
+
+	local function playClose(token, after)
+		animToken = token
+		animating = true
+		if scaleTween then
+			scaleTween:Cancel()
+			scaleTween = nil
+		end
+		if curtainTween then
+			curtainTween:Cancel()
+			curtainTween = nil
+		end
+		scaleTween = tweenProperty(scalerScale, 0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.In, { Scale = baseScale * 0.97 })
+		curtainTween = tweenProperty(curtain, 0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.In, { BackgroundTransparency = 0 })
+		local finished = false
+		local function finish()
+			if finished or token ~= animToken then
+				return
+			end
+			finished = true
+			animating = false
+			scaler.Visible = false
+			scalerScale.Scale = baseScale
+			if after then
+				after()
+			end
+		end
+		scaleTween.Completed:Connect(function(state)
+			if state == Enum.PlaybackState.Completed then
+				finish()
+			end
+		end)
+		-- Fallback: finish the close even if the tween never reports completion.
+		task.delay(0.26, finish)
 	end
 
 	-- Header: a dark glass toolbar built from the Pro Toolbar preset. It holds
@@ -635,8 +801,10 @@ function Framework.CreateWindow(self, options)
 	local HEADER_HEIGHT = 56
 	local TAB_HEIGHT = 34
 	local TAB_EDGE = EDGE + 8
+	local TAB_INSET = 3
 	local PAGES_TOP = EDGE + HEADER_HEIGHT + 8 + TAB_HEIGHT + 8
-	local headerElement = createPresetPanel(LiquidGlass.Presets.Toolbar, merge(PANEL_THEME, {
+
+	local headerElement = createPresetPanel(LiquidGlass.Presets.Toolbar, merge(HEADER_THEME, {
 		Name = "WindowHeader",
 		Parent = scaler,
 		Size = UDim2.new(1, -EDGE * 2, 0, HEADER_HEIGHT),
@@ -644,7 +812,7 @@ function Framework.CreateWindow(self, options)
 		AnchorPoint = Vector2.zero,
 		ZIndex = 1,
 		CornerRadius = 18,
-		ContentPadding = { Left = 16, Right = 10, Top = 6, Bottom = 6 },
+		ContentPadding = { Left = 16, Right = 12, Top = 6, Bottom = 6 },
 		Shadow = NO_SHADOW,
 	}))
 	trackElement(headerElement)
@@ -672,13 +840,13 @@ function Framework.CreateWindow(self, options)
 	})
 	local titleLabel = create("TextLabel", {
 		Name = "Title",
-		Position = UDim2.fromOffset(0, 0),
-		Size = UDim2.new(1, -48, 0, 24),
+		Position = UDim2.fromOffset(0, 1),
+		Size = UDim2.new(1, -44, 0, 22),
 		BackgroundTransparency = 1,
 		Font = Enum.Font.GothamBold,
 		Text = title,
 		TextColor3 = COLORS.Text,
-		TextSize = 19,
+		TextSize = 16,
 		TextXAlignment = Enum.TextXAlignment.Left,
 		TextTruncate = Enum.TextTruncate.AtEnd,
 		ZIndex = 2,
@@ -687,8 +855,8 @@ function Framework.CreateWindow(self, options)
 	if subtitle ~= "" then
 		create("TextLabel", {
 			Name = "Subtitle",
-			Position = UDim2.fromOffset(0, 22),
-			Size = UDim2.new(1, -48, 0, 18),
+			Position = UDim2.fromOffset(0, 24),
+			Size = UDim2.new(1, -44, 0, 16),
 			BackgroundTransparency = 1,
 			Font = Enum.Font.Gotham,
 			Text = subtitle,
@@ -701,20 +869,21 @@ function Framework.CreateWindow(self, options)
 		})
 	else
 		-- No subtitle: center the title vertically in the header.
-		titleLabel.Size = UDim2.new(1, -48, 1, 0)
+		titleLabel.Position = UDim2.fromOffset(0, 0)
+		titleLabel.Size = UDim2.new(1, -44, 1, 0)
 		titleLabel.TextYAlignment = Enum.TextYAlignment.Center
 	end
 
 	local closeButton
-	closeButton = LiquidGlass.CreateButton("X", function()
-		window:Destroy()
-	end, merge(PINK_THEME, {
+	closeButton = LiquidGlass.CreateButton("×", function()
+		window:_closeAndDestroy()
+	end, merge(CLOSE_THEME, {
 		Name = "CloseButton",
 		Parent = header,
 		AnchorPoint = Vector2.new(1, 0.5),
 		Position = UDim2.new(1, 0, 0.5, 0),
-		Size = UDim2.fromOffset(40, 40),
-		CornerRadius = 20,
+		Size = UDim2.fromOffset(30, 30),
+		CornerRadius = 15,
 		ZIndex = 5,
 		Shadow = NO_SHADOW,
 		Interaction = interaction(1.06, 0.94),
@@ -722,32 +891,46 @@ function Framework.CreateWindow(self, options)
 	trackElement(closeButton)
 	local closeLabel = findLabel(closeButton, "ButtonLabel")
 	if closeLabel then
-		closeLabel.TextSize = 15
-		closeLabel.Font = Enum.Font.GothamBold
+		closeLabel.TextSize = 17
+		closeLabel.Font = Enum.Font.GothamMedium
+		closeLabel.TextColor3 = COLORS.Label
 	end
 
-	-- Tab bar: one glass pill per tab, like the pills in the Pro demo.
-	local tabBar = create("Frame", {
-		Name = "Tabs",
+	-- Tab bar: one glass track with equal segments, like a segmented control.
+	-- A single light thumb slides under the active segment.
+	local tabBar = createStaticPanel(merge(TABBAR_THEME, {
+		Name = "TabBar",
+		Parent = scaler,
+		AnchorPoint = Vector2.zero,
 		Position = UDim2.fromOffset(TAB_EDGE, EDGE + HEADER_HEIGHT + 8),
 		Size = UDim2.new(1, -TAB_EDGE * 2, 0, TAB_HEIGHT),
-		BackgroundTransparency = 1,
-		Parent = scaler,
+		CornerRadius = 11,
+		ContentPadding = { Left = 0, Right = 0, Top = 0, Bottom = 0 },
+		Shadow = NO_SHADOW,
+	}))
+	trackElement(tabBar)
+	local tabBarFrame = tabBar:GetFrame()
+	local thumb = create("Frame", {
+		Name = "Thumb",
+		AnchorPoint = Vector2.zero,
+		Position = UDim2.fromOffset(TAB_INSET, TAB_INSET),
+		Size = UDim2.fromOffset(0, TAB_HEIGHT - TAB_INSET * 2),
+		BackgroundColor3 = COLORS.Sep,
+		BackgroundTransparency = 0.86,
+		BorderSizePixel = 0,
+		ZIndex = 110,
+		Parent = tabBarFrame,
 	})
-	create("UIListLayout", {
-		FillDirection = Enum.FillDirection.Horizontal,
-		HorizontalAlignment = Enum.HorizontalAlignment.Left,
-		VerticalAlignment = Enum.VerticalAlignment.Center,
-		SortOrder = Enum.SortOrder.LayoutOrder,
-		Padding = UDim.new(0, 8),
-	}).Parent = tabBar
+	create("UICorner", { CornerRadius = UDim.new(0, 8) }).Parent = thumb
 
 	-- Pages: each tab page is a glass panel that holds its glass controls.
-	local pages = create("Frame", {
+	-- The whole page area is a canvas group, so a new page can fade in.
+	local pages = create("CanvasGroup", {
 		Name = "Pages",
 		Position = UDim2.fromOffset(EDGE, PAGES_TOP),
 		Size = UDim2.new(1, -EDGE * 2, 1, -(PAGES_TOP + EDGE)),
 		BackgroundTransparency = 1,
+		GroupTransparency = 0,
 		Parent = scaler,
 	})
 
@@ -778,10 +961,11 @@ function Framework.CreateWindow(self, options)
 		end
 	end))
 	local function moveDrag(mousePosition)
-		if not dragging or scale <= 0 then
+		local currentScale = scalerScale.Scale
+		if not dragging or currentScale <= 0 then
 			return
 		end
-		local delta = (mousePosition - dragStartMouse) / scale
+		local delta = (mousePosition - dragStartMouse) / currentScale
 		scaler.Position = UDim2.new(0.5, dragStartOffset.X + delta.X, 0.5, dragStartOffset.Y + delta.Y)
 	end
 	addConnection(UserInputService.InputChanged:Connect(function(input)
@@ -799,9 +983,41 @@ function Framework.CreateWindow(self, options)
 	end))
 
 	-- Tab selection ----------------------------------------------------------------
-	function window:SelectTab(target)
+	local thumbTween = nil
+	local pageTween = nil
+
+	-- Equal segments across the track. Every segment gets the same cell, and the
+	-- thumb covers the cell of the active tab.
+	local function layoutTabBar()
+		local count = #window._tabs
+		if count == 0 then
+			return
+		end
+		local trackWidth = width - TAB_EDGE * 2
+		-- No minimum width: with many tabs the cells get thin and the labels
+		-- truncate, so the row always stays inside the track.
+		local cellWidth = math.max(1, (trackWidth - TAB_INSET * 2) / count)
+		for index, entry in ipairs(window._tabs) do
+			local cellX = TAB_INSET + (index - 1) * cellWidth
+			entry._cellX = cellX
+			entry._cellWidth = cellWidth
+			entry._segment.Position = UDim2.fromOffset(cellX, TAB_INSET)
+			entry._segment.Size = UDim2.fromOffset(cellWidth, TAB_HEIGHT - TAB_INSET * 2)
+		end
+		local current = window._currentTab
+		if current and current._cellX then
+			if thumbTween then
+				thumbTween:Cancel()
+				thumbTween = nil
+			end
+			thumb.Position = UDim2.fromOffset(current._cellX, TAB_INSET)
+			thumb.Size = UDim2.fromOffset(current._cellWidth, TAB_HEIGHT - TAB_INSET * 2)
+		end
+	end
+
+	local function applyTab(target, animate)
 		if type(target) == "string" then
-			for _, tab in ipairs(self._tabs) do
+			for _, tab in ipairs(window._tabs) do
 				if tab.Name == target then
 					target = tab
 					break
@@ -811,45 +1027,59 @@ function Framework.CreateWindow(self, options)
 		if type(target) ~= "table" or not target._page then
 			return
 		end
-		for _, tab in ipairs(self._tabs) do
+		if window._currentTab == target then
+			return
+		end
+		window._currentTab = target
+
+		for _, tab in ipairs(window._tabs) do
 			local active = tab == target
 			tab._page.Visible = active
 			tab._panel:SetVisible(active)
-			tab._indicator.BackgroundTransparency = if active then 0 else 1
-			tab._highlight.BackgroundTransparency = if active then 0.86 else 1
-			tab._label.TextColor3 = if active then COLORS.Text else COLORS.TabIdle
+			if tab._colorTween then
+				tab._colorTween:Cancel()
+				tab._colorTween = nil
+			end
 			tab._label.Font = if active then Enum.Font.GothamBold else Enum.Font.GothamMedium
+			tab._label.TextColor3 = if active then COLORS.Text else COLORS.TabIdle
 		end
-		self._currentTab = target
-		if activeDropdown and activeDropdown.window == self then
+
+		-- Slide the selection thumb to the active tab.
+		local targetPosition = UDim2.fromOffset(target._cellX or 0, TAB_INSET)
+		local targetSize = UDim2.fromOffset(target._cellWidth or 0, TAB_HEIGHT - TAB_INSET * 2)
+		if thumbTween then
+			thumbTween:Cancel()
+			thumbTween = nil
+		end
+		if animate then
+			thumbTween = tweenProperty(thumb, 0.34, Enum.EasingStyle.Quint, Enum.EasingDirection.Out, {
+				Position = targetPosition,
+				Size = targetSize,
+			})
+		else
+			thumb.Position = targetPosition
+			thumb.Size = targetSize
+		end
+
+		-- Fade the new page in.
+		if pageTween then
+			pageTween:Cancel()
+			pageTween = nil
+		end
+		if animate then
+			pages.GroupTransparency = 1
+			pageTween = tweenProperty(pages, 0.24, Enum.EasingStyle.Quad, Enum.EasingDirection.Out, { GroupTransparency = 0 })
+		else
+			pages.GroupTransparency = 0
+		end
+
+		if activeDropdown and activeDropdown.window == window then
 			activeDropdown.close()
 		end
 	end
 
-	-- Keep the tab pills inside the window. Pills use their natural width when the
-	-- row fits, and shrink with truncated text when it does not.
-	local function layoutTabBar()
-		local count = #window._tabs
-		if count == 0 then
-			return
-		end
-		local total = 0
-		for _, entry in ipairs(window._tabs) do
-			total += entry._pillWidth
-		end
-		local available = (width - TAB_EDGE * 2) - 8 * (count - 1)
-		local fitAll = total > available
-		local equalWidth = math.max(20, math.floor(available / count))
-		for _, entry in ipairs(window._tabs) do
-			local targetWidth = if fitAll then math.min(entry._pillWidth, equalWidth) else entry._pillWidth
-			entry._pill:SetProperty("Size", UDim2.fromOffset(targetWidth, TAB_HEIGHT))
-			if entry._padding then
-				-- Narrow pills drop most of the side padding so the label keeps room.
-				local side = if targetWidth >= 72 then TAB_PADDING.Left else math.max(2, math.floor(targetWidth * 0.12))
-				entry._padding.PaddingLeft = UDim.new(0, side)
-				entry._padding.PaddingRight = UDim.new(0, side)
-			end
-		end
+	function window:SelectTab(target)
+		applyTab(target, true)
 	end
 
 	-- Tab creation -------------------------------------------------------------------
@@ -857,57 +1087,20 @@ function Framework.CreateWindow(self, options)
 		tabName = tostring(tabName or "Tab")
 		local tab = {
 			Name = tabName,
-			Window = window,
 		}
 
-		-- Tab pill in the tab bar
-		local pillWidth = math.clamp(46 + #tabName * 8, 92, 220)
-		local tabButton = LiquidGlass.CreatePill(tabName, merge(TAB_THEME, {
+		-- Tab segment: an invisible button in the tab track, with its own label.
+		local segment = create("TextButton", {
 			Name = "Tab_" .. tabName,
-			Parent = tabBar,
+			Parent = tabBarFrame,
 			AnchorPoint = Vector2.zero,
-			Position = UDim2.fromOffset(0, 0),
-			Size = UDim2.fromOffset(pillWidth, TAB_HEIGHT),
-			CornerRadius = TAB_HEIGHT / 2,
-			ContentPadding = TAB_PADDING,
-			Shadow = NO_SHADOW,
-			Interaction = TUNED_INTERACTION,
-			onClick = function()
-				window:SelectTab(tab)
-			end,
-		}))
-		trackElement(tabButton)
-		tabButton:GetFrame().LayoutOrder = #self._tabs + 1
-		tab._pill = tabButton
-		tab._pillWidth = pillWidth
-		local pillContent = tabButton:GetFrame():FindFirstChild("ContentContainer")
-		tab._padding = if pillContent then pillContent:FindFirstChildOfClass("UIPadding") else nil
-
-		local tabContent = create("Frame", { Name = "TabContent", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1 })
-		local highlight = create("Frame", {
-			Name = "Highlight",
-			Size = UDim2.fromScale(1, 1),
-			Position = UDim2.fromScale(0, 0),
-			BackgroundColor3 = COLORS.AccentBlue,
+			Position = UDim2.fromOffset(0, TAB_INSET),
+			Size = UDim2.fromOffset(0, TAB_HEIGHT - TAB_INSET * 2),
 			BackgroundTransparency = 1,
-			BorderSizePixel = 0,
-			ZIndex = 1,
-			Parent = tabContent,
+			Text = "",
+			AutoButtonColor = false,
+			ZIndex = 120,
 		})
-		create("UICorner", { CornerRadius = UDim.new(0, 12) }).Parent = highlight
-		local indicator = create("Frame", {
-			Name = "Indicator",
-			AnchorPoint = Vector2.new(0.5, 1),
-			Position = UDim2.new(0.5, 0, 1, 3),
-			Size = UDim2.fromOffset(24, 3),
-			BackgroundColor3 = COLORS.Text,
-			BackgroundTransparency = 1,
-			BorderSizePixel = 0,
-			ZIndex = 2,
-			Parent = tabContent,
-		})
-		create("UICorner", { CornerRadius = UDim.new(1, 0) }).Parent = indicator
-
 		local tabLabel = create("TextLabel", {
 			Name = "TabLabel",
 			Size = UDim2.fromScale(1, 1),
@@ -920,10 +1113,31 @@ function Framework.CreateWindow(self, options)
 			TextXAlignment = Enum.TextXAlignment.Center,
 			TextYAlignment = Enum.TextYAlignment.Center,
 			TextTruncate = Enum.TextTruncate.AtEnd,
-			ZIndex = 2,
-			Parent = tabContent,
+			ZIndex = 121,
+			Parent = segment,
 		})
-		tabButton:SetContent(tabContent)
+		tab._segment = segment
+		tab._label = tabLabel
+
+		segment.Activated:Connect(function()
+			window:SelectTab(tab)
+		end)
+		local function tintLabel(color, duration)
+			if tab._colorTween then
+				tab._colorTween:Cancel()
+			end
+			tab._colorTween = tweenProperty(tabLabel, duration, Enum.EasingStyle.Quad, Enum.EasingDirection.Out, { TextColor3 = color })
+		end
+		segment.MouseEnter:Connect(function()
+			if window._currentTab ~= tab then
+				tintLabel(COLORS.Label, 0.14)
+			end
+		end)
+		segment.MouseLeave:Connect(function()
+			if window._currentTab ~= tab then
+				tintLabel(COLORS.TabIdle, 0.18)
+			end
+		end)
 
 		-- Page panel built from the Pro Panel preset, dark like the window.
 		local pagePanel = createPresetPanel(LiquidGlass.Presets.Panel, merge(PANEL_THEME, {
@@ -984,10 +1198,6 @@ function Framework.CreateWindow(self, options)
 
 		tab._page = page
 		tab._panel = pagePanel
-		tab._pageContent = pageContent
-		tab._indicator = indicator
-		tab._highlight = highlight
-		tab._label = tabLabel
 		tab._rowIndex = 0
 
 		local function nextOrder()
@@ -1031,36 +1241,20 @@ function Framework.CreateWindow(self, options)
 
 		-- Section / Divider / Label / Paragraph ----------------------------------------
 		function tab:CreateSection(sectionTitle)
-			local row = addRow(32, "SectionRow")
+			local row = addRow(30, "SectionRow")
 			create("TextLabel", {
 				Position = UDim2.fromOffset(0, 0),
-				Size = UDim2.new(1, 0, 1, -4),
+				Size = UDim2.new(1, 0, 1, -2),
 				BackgroundTransparency = 1,
 				Font = Enum.Font.GothamBold,
 				Text = tostring(sectionTitle or "Section"),
-				TextColor3 = COLORS.Text,
-				TextSize = 15,
+				TextColor3 = COLORS.TextSoft,
+				TextSize = 12,
 				TextXAlignment = Enum.TextXAlignment.Left,
 				TextYAlignment = Enum.TextYAlignment.Bottom,
 				TextTruncate = Enum.TextTruncate.AtEnd,
 				Parent = row,
 			})
-			local line = create("Frame", {
-				Position = UDim2.new(0, 0, 1, -1),
-				Size = UDim2.new(1, 0, 0, 1),
-				BackgroundColor3 = COLORS.AccentBlue,
-				BackgroundTransparency = 0,
-				BorderSizePixel = 0,
-				Parent = row,
-			})
-			create("UIGradient", {
-				Color = ColorSequence.new(COLORS.AccentBlue),
-				Transparency = NumberSequence.new({
-					NumberSequenceKeypoint.new(0, 0.3),
-					NumberSequenceKeypoint.new(0.55, 0.75),
-					NumberSequenceKeypoint.new(1, 1),
-				}),
-			}).Parent = line
 			local control = {}
 			function control:Destroy()
 				row:Destroy()
@@ -1074,8 +1268,8 @@ function Framework.CreateWindow(self, options)
 				AnchorPoint = Vector2.new(0, 0.5),
 				Position = UDim2.new(0, 0, 0.5, 0),
 				Size = UDim2.new(1, 0, 0, 1),
-				BackgroundColor3 = COLORS.Text,
-				BackgroundTransparency = 0.75,
+				BackgroundColor3 = COLORS.Sep,
+				BackgroundTransparency = 0.88,
 				BorderSizePixel = 0,
 				Parent = row,
 			})
@@ -1089,6 +1283,7 @@ function Framework.CreateWindow(self, options)
 		function tab:CreateLabel(text)
 			local row = addRow(24, "LabelRow")
 			local label = create("TextLabel", {
+				Name = "Label",
 				Size = UDim2.new(1, 0, 1, 0),
 				BackgroundTransparency = 1,
 				Font = Enum.Font.Gotham,
@@ -1183,15 +1378,15 @@ function Framework.CreateWindow(self, options)
 				Parent = row,
 				AnchorPoint = RIGHT_ANCHOR,
 				Position = RIGHT_POSITION,
-				Size = UDim2.fromOffset(112, 36),
-				CornerRadius = 14,
+				Size = UDim2.fromOffset(104, 34),
+				CornerRadius = 11,
 				Shadow = NO_SHADOW,
 				Interaction = CONTROL_INTERACTION,
 			}))
 			trackElement(element)
 			local label = findLabel(element, "ButtonLabel")
 			if label then
-				label.TextSize = 14
+				label.TextSize = 13
 				label.TextTruncate = Enum.TextTruncate.AtEnd
 			end
 			local control = {}
@@ -1202,7 +1397,7 @@ function Framework.CreateWindow(self, options)
 			return trackControl(control)
 		end
 
-		-- Toggle ----------------------------------------------------------------------
+		-- Toggle: an iOS style switch. Green means on. --------------------------------
 		function tab:CreateToggle(config)
 			config = config or {}
 			local name = tostring(config.Name or "Toggle")
@@ -1211,78 +1406,76 @@ function Framework.CreateWindow(self, options)
 			local row = addRow(44, "ToggleRow")
 			addRowLabel(row, name, 100)
 
-			local control
-			local toggle = LiquidGlass.new(merge(CONTROL_THEME, {
-				Name = "Toggle_" .. name,
+			local SWITCH_W, SWITCH_H = 46, 28
+			local KNOB = 22
+			local OFF_X = 3
+			local ON_X = SWITCH_W - KNOB - 3
+
+			local switch = create("TextButton", {
+				Name = "Switch",
 				Parent = row,
 				AnchorPoint = RIGHT_ANCHOR,
 				Position = RIGHT_POSITION,
-				Size = UDim2.fromOffset(76, 36),
-				CornerRadius = 18,
-				Shadow = NO_SHADOW,
-				Interaction = interaction(1.03, 0.97),
-				onClick = function()
-					control:Set(not state, false)
-				end,
-			}))
-			trackElement(toggle)
-
-			local toggleContent = create("Frame", { Name = "ToggleContent", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1 })
+				Size = UDim2.fromOffset(SWITCH_W, SWITCH_H),
+				BackgroundTransparency = 1,
+				Text = "",
+				AutoButtonColor = false,
+			})
 			local track = create("Frame", {
 				Name = "Track",
 				Size = UDim2.fromScale(1, 1),
-				Position = UDim2.fromScale(0, 0),
-				BackgroundColor3 = COLORS.AccentGreen,
-				BackgroundTransparency = 1,
+				BackgroundColor3 = COLORS.Sep,
+				BackgroundTransparency = 0.84,
 				BorderSizePixel = 0,
-				Parent = toggleContent,
+				Parent = switch,
 			})
 			create("UICorner", { CornerRadius = UDim.new(1, 0) }).Parent = track
 			local knob = create("Frame", {
 				Name = "Knob",
-				Position = UDim2.fromOffset(2, 2),
-				Size = UDim2.fromOffset(16, 16),
-				BackgroundColor3 = Color3.fromRGB(206, 216, 232),
+				AnchorPoint = Vector2.new(0, 0.5),
+				Position = UDim2.new(0, OFF_X, 0.5, 0),
+				Size = UDim2.fromOffset(KNOB, KNOB),
+				BackgroundColor3 = COLORS.Sep,
 				BorderSizePixel = 0,
-				Parent = toggleContent,
+				ZIndex = 2,
+				Parent = switch,
 			})
 			create("UICorner", { CornerRadius = UDim.new(1, 0) }).Parent = knob
-			local stateLabel = create("TextLabel", {
-				Name = "State",
-				Position = UDim2.fromOffset(22, 2),
-				Size = UDim2.fromOffset(28, 16),
-				BackgroundTransparency = 1,
-				Font = Enum.Font.GothamBold,
-				Text = "Off",
-				TextColor3 = COLORS.Label,
-				TextSize = 10,
-				TextXAlignment = Enum.TextXAlignment.Center,
-				TextYAlignment = Enum.TextYAlignment.Center,
-				Parent = toggleContent,
-			})
-			toggle:SetContent(toggleContent)
+
+			local control
+			local knobTween = nil
+			local trackTween = nil
 
 			local function applyVisual(animate)
-				local targetPosition = if state then UDim2.fromOffset(34, 2) else UDim2.fromOffset(2, 2)
-				local targetColor = if state then Color3.fromRGB(255, 255, 255) else Color3.fromRGB(206, 216, 232)
-				local targetTrack = if state then 0.78 else 1
-				stateLabel.Text = if state then "On" else "Off"
-				stateLabel.Position = if state then UDim2.fromOffset(4, 2) else UDim2.fromOffset(22, 2)
+				local targetPosition = UDim2.new(0, if state then ON_X else OFF_X, 0.5, 0)
+				local targetColor = if state then COLORS.Green else COLORS.Sep
+				local targetTransparency = if state then 0 else 0.84
+				if knobTween then
+					knobTween:Cancel()
+					knobTween = nil
+				end
+				if trackTween then
+					trackTween:Cancel()
+					trackTween = nil
+				end
 				if animate then
-					local tweenInfo = TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-					TweenService:Create(knob, tweenInfo, {
+					knobTween = tweenProperty(knob, 0.32, Enum.EasingStyle.Quint, Enum.EasingDirection.Out, {
 						Position = targetPosition,
+					})
+					trackTween = tweenProperty(track, 0.24, Enum.EasingStyle.Quad, Enum.EasingDirection.Out, {
 						BackgroundColor3 = targetColor,
-					}):Play()
-					TweenService:Create(track, tweenInfo, {
-						BackgroundTransparency = targetTrack,
-					}):Play()
+						BackgroundTransparency = targetTransparency,
+					})
 				else
 					knob.Position = targetPosition
-					knob.BackgroundColor3 = targetColor
-					track.BackgroundTransparency = targetTrack
+					track.BackgroundColor3 = targetColor
+					track.BackgroundTransparency = targetTransparency
 				end
 			end
+
+			switch.Activated:Connect(function()
+				control:Set(not state, false)
+			end)
 
 			control = {}
 			function control:Set(value, silent)
@@ -1303,7 +1496,7 @@ function Framework.CreateWindow(self, options)
 				if flag and flagControls[flag] == control then
 					flagControls[flag] = nil
 				end
-				toggle:Destroy()
+				switch:Destroy()
 				row:Destroy()
 			end
 
@@ -1315,7 +1508,7 @@ function Framework.CreateWindow(self, options)
 			return trackControl(control)
 		end
 
-		-- Slider ----------------------------------------------------------------------
+		-- Slider: a bare track with a white knob. The knob grows while dragging. ----
 		function tab:CreateSlider(config)
 			config = config or {}
 			local name = tostring(config.Name or "Slider")
@@ -1368,59 +1561,62 @@ function Framework.CreateWindow(self, options)
 				BackgroundTransparency = 1,
 				Font = Enum.Font.GothamMedium,
 				Text = "",
-				TextColor3 = COLORS.AccentBlue,
+				TextColor3 = COLORS.TextSoft,
 				TextSize = 13,
 				TextXAlignment = Enum.TextXAlignment.Right,
 				Parent = row,
 			})
 
-			local control
-			local slider = LiquidGlass.new(merge(SLIDER_THEME, {
+			local SLIDER_W = 220
+			local KNOB = 16
+			local DRAG_KNOB = 20
+			local PAD = 8
+			local TRAVEL = SLIDER_W - KNOB
+
+			local holder = create("TextButton", {
 				Name = "Slider_" .. name,
 				Parent = row,
 				AnchorPoint = RIGHT_ANCHOR,
 				Position = RIGHT_POSITION,
-				Size = UDim2.fromOffset(220, 28),
-				CornerRadius = 14,
-				Shadow = NO_SHADOW,
-				Interaction = interaction(1, 1),
-			}))
-			trackElement(slider)
-
-			local sliderContent = create("Frame", { Name = "SliderContent", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1 })
+				Size = UDim2.fromOffset(SLIDER_W, 28),
+				BackgroundTransparency = 1,
+				Text = "",
+				AutoButtonColor = false,
+			})
 			local track = create("Frame", {
 				Name = "Track",
 				AnchorPoint = Vector2.new(0, 0.5),
-				Position = UDim2.fromScale(0, 0.5),
+				Position = UDim2.fromOffset(0, 14),
 				Size = UDim2.new(1, 0, 0, 4),
-				BackgroundColor3 = Color3.fromRGB(255, 255, 255),
-				BackgroundTransparency = 0.84,
+				BackgroundColor3 = COLORS.Sep,
+				BackgroundTransparency = 0.8,
 				BorderSizePixel = 0,
-				Parent = sliderContent,
+				Parent = holder,
 			})
 			create("UICorner", { CornerRadius = UDim.new(1, 0) }).Parent = track
 			local fill = create("Frame", {
 				Name = "Fill",
 				AnchorPoint = Vector2.new(0, 0.5),
-				Position = UDim2.fromScale(0, 0.5),
+				Position = UDim2.fromOffset(0, 14),
 				Size = UDim2.new(0, 0, 0, 4),
-				BackgroundColor3 = COLORS.AccentBlue,
-				BackgroundTransparency = 0.05,
+				BackgroundColor3 = COLORS.Text,
+				BackgroundTransparency = 0,
 				BorderSizePixel = 0,
-				Parent = sliderContent,
+				ZIndex = 2,
+				Parent = holder,
 			})
 			create("UICorner", { CornerRadius = UDim.new(1, 0) }).Parent = fill
 			local knob = create("Frame", {
 				Name = "Knob",
 				AnchorPoint = Vector2.new(0.5, 0.5),
-				Position = UDim2.fromScale(0, 0.5),
-				Size = UDim2.fromOffset(12, 12),
-				BackgroundColor3 = Color3.fromRGB(255, 255, 255),
+				Position = UDim2.fromOffset(PAD, 14),
+				Size = UDim2.fromOffset(KNOB, KNOB),
+				BackgroundColor3 = COLORS.Text,
 				BorderSizePixel = 0,
-				Parent = sliderContent,
+				ZIndex = 3,
+				Parent = holder,
 			})
 			create("UICorner", { CornerRadius = UDim.new(1, 0) }).Parent = knob
-			slider:SetContent(sliderContent)
 
 			local function formatValue()
 				if decimals == 0 then
@@ -1431,13 +1627,24 @@ function Framework.CreateWindow(self, options)
 
 			local function applyVisual()
 				local fraction = (value - minValue) / (maxValue - minValue)
-				knob.Position = UDim2.fromScale(fraction, 0.5)
-				fill.Size = UDim2.new(fraction, 0, 0, 4)
+				local x = PAD + fraction * TRAVEL
+				fill.Size = UDim2.new(0, x, 0, 4)
+				knob.Position = UDim2.fromOffset(x, 14)
 				valueLabel.Text = formatValue()
 			end
 
+			local knobSizeTween = nil
+			local function setKnobSize(size)
+				if knobSizeTween then
+					knobSizeTween:Cancel()
+				end
+				knobSizeTween = tweenProperty(knob, 0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out, {
+					Size = UDim2.fromOffset(size, size),
+				})
+			end
+
 			local controlConnections = {}
-			control = {}
+			local control = {}
 			function control:Set(newValue, silent)
 				local snapped = snap(newValue)
 				if snapped == value then
@@ -1465,7 +1672,7 @@ function Framework.CreateWindow(self, options)
 					end
 				end
 				controlConnections = {}
-				slider:Destroy()
+				holder:Destroy()
 				row:Destroy()
 			end
 
@@ -1476,34 +1683,39 @@ function Framework.CreateWindow(self, options)
 				return connection
 			end
 			local function setFromX(xPosition)
-				local widthPixels = sliderContent.AbsoluteSize.X
-				if widthPixels <= 0 then
+				local absWidth = holder.AbsoluteSize.X
+				if absWidth <= 0 then
 					return
 				end
-				local fraction = math.clamp((xPosition - sliderContent.AbsolutePosition.X) / widthPixels, 0, 1)
+				local absStart = holder.AbsolutePosition.X + absWidth * (PAD / SLIDER_W)
+				local absTravel = absWidth * (TRAVEL / SLIDER_W)
+				if absTravel <= 0 then
+					return
+				end
+				local fraction = math.clamp((xPosition - absStart) / absTravel, 0, 1)
 				control:Set(minValue + fraction * (maxValue - minValue), false)
 			end
 
-			local handler = slider:GetFrame():FindFirstChild("InputHandler")
-			if handler then
-				connectControl(handler.InputBegan:Connect(function(input)
-					if input.UserInputType == Enum.UserInputType.MouseButton1 then
-						dragging = true
-						dragTouch = false
-						setFromX(UserInputService:GetMouseLocation().X)
-					elseif input.UserInputType == Enum.UserInputType.Touch then
-						dragging = true
-						dragTouch = true
-						setFromX(input.Position.X)
-					end
-				end))
-				connectControl(handler.InputEnded:Connect(function(input)
-					if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-						dragging = false
-						dragTouch = false
-					end
-				end))
-			end
+			connectControl(holder.InputBegan:Connect(function(input)
+				if input.UserInputType == Enum.UserInputType.MouseButton1 then
+					dragging = true
+					dragTouch = false
+					setKnobSize(DRAG_KNOB)
+					setFromX(UserInputService:GetMouseLocation().X)
+				elseif input.UserInputType == Enum.UserInputType.Touch then
+					dragging = true
+					dragTouch = true
+					setKnobSize(DRAG_KNOB)
+					setFromX(input.Position.X)
+				end
+			end))
+			connectControl(holder.InputEnded:Connect(function(input)
+				if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+					dragging = false
+					dragTouch = false
+					setKnobSize(KNOB)
+				end
+			end))
 			-- Drag tracking is global, so the drag keeps working and always ends when the pointer leaves the slider.
 			connectControl(UserInputService.InputChanged:Connect(function(input)
 				if dragging and not dragTouch and input.UserInputType == Enum.UserInputType.MouseMovement then
@@ -1519,6 +1731,7 @@ function Framework.CreateWindow(self, options)
 				if dragging and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then
 					dragging = false
 					dragTouch = false
+					setKnobSize(KNOB)
 				end
 			end))
 
@@ -1582,7 +1795,12 @@ function Framework.CreateWindow(self, options)
 			local control
 			local header = nil
 			local headerLabel = nil
+			local chevron = nil
+			local chevronTween = nil
 			local popup = nil
+			local popupGroup = nil
+			local popupFadeTween = nil
+			local popupMoveTween = nil
 			local optionRows = {}
 
 			local function displayText()
@@ -1601,22 +1819,78 @@ function Framework.CreateWindow(self, options)
 				return selected or "Select..."
 			end
 
-			local function closePopup()
+			local function rotateChevron(opening)
+				if not chevron then
+					return
+				end
+				if chevronTween then
+					chevronTween:Cancel()
+				end
+				chevronTween = tweenProperty(chevron, 0.26, Enum.EasingStyle.Quint, Enum.EasingDirection.Out, {
+					Rotation = if opening then 180 else 0,
+				})
+			end
+
+			local function closePopup(immediate)
 				if activeDropdown and activeDropdown.control == control then
 					activeDropdown = nil
 				end
-				if popup then
-					popup:Destroy()
-					popup = nil
+				rotateChevron(false)
+				if popupFadeTween then
+					popupFadeTween:Cancel()
+					popupFadeTween = nil
 				end
+				if popupMoveTween then
+					popupMoveTween:Cancel()
+					popupMoveTween = nil
+				end
+				local dyingGroup = popupGroup
+				local dyingPopup = popup
+				popup = nil
+				popupGroup = nil
 				optionRows = {}
+				if not dyingGroup then
+					return
+				end
+				local function cleanup()
+					if dyingPopup then
+						dyingPopup:Destroy()
+					end
+					if dyingGroup.Parent then
+						dyingGroup:Destroy()
+					end
+				end
+				if immediate or not dyingGroup.Parent then
+					cleanup()
+					return
+				end
+				-- Fade the menu out and lift it a few pixels, then remove it.
+				popupFadeTween = tweenProperty(dyingGroup, 0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.In, { GroupTransparency = 1 })
+				local current = dyingGroup.Position
+				popupMoveTween = tweenProperty(dyingGroup, 0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.In, {
+					Position = UDim2.new(current.X.Scale, current.X.Offset, current.Y.Scale, current.Y.Offset - 4),
+				})
+				local cleaned = false
+				local function done()
+					if cleaned then
+						return
+					end
+					cleaned = true
+					cleanup()
+				end
+				popupFadeTween.Completed:Connect(function(state)
+					if state == Enum.PlaybackState.Completed then
+						done()
+					end
+				end)
+				task.delay(0.24, done)
 			end
 
 			local function refreshOptionLabels()
 				for _, entry in ipairs(optionRows) do
 					if entry.label then
 						local isSelected = if multi then selectedSet[entry.option] == true else selected == entry.option
-						entry.label.TextColor3 = if isSelected then COLORS.Selected else COLORS.Text
+						entry.label.TextColor3 = if isSelected then COLORS.Accent else COLORS.Text
 					end
 				end
 			end
@@ -1644,12 +1918,12 @@ function Framework.CreateWindow(self, options)
 					applySelection(false)
 				else
 					if selected == option then
-						closePopup()
+						closePopup(false)
 						return
 					end
 					selected = option
 					applySelection(false)
-					closePopup()
+					closePopup(false)
 				end
 			end
 
@@ -1685,14 +1959,26 @@ function Framework.CreateWindow(self, options)
 				x = math.clamp(x, 4, math.max(4, width - popupWidth - 4))
 				y = math.clamp(y, 4, math.max(4, height - popupHeight - 4))
 
-				popup = createStaticPanel(merge(darkGlass(COLORS.AccentPurple, { Mix = 0.18 }), {
-					Name = "DropdownPopup",
+				-- The menu sits in a canvas group, so it can fade and slide as one piece.
+				local group = create("CanvasGroup", {
+					Name = "DropdownLayer",
 					Parent = scaler,
 					Size = UDim2.fromOffset(popupWidth, popupHeight),
-					Position = UDim2.fromOffset(x, y),
+					Position = UDim2.fromOffset(x, y + 4),
 					AnchorPoint = Vector2.zero,
+					BackgroundTransparency = 1,
+					GroupTransparency = 1,
 					ZIndex = 50,
-					CornerRadius = 14,
+				})
+				popupGroup = group
+				popup = createStaticPanel(merge(POPUP_THEME, {
+					Name = "DropdownPopup",
+					Parent = group,
+					Size = UDim2.fromScale(1, 1),
+					Position = UDim2.fromOffset(0, 0),
+					AnchorPoint = Vector2.zero,
+					ZIndex = 1,
+					CornerRadius = 12,
 					ContentPadding = POPUP_PADDING,
 					Shadow = NO_SHADOW,
 				}))
@@ -1728,16 +2014,16 @@ function Framework.CreateWindow(self, options)
 
 				for index, option in ipairs(options) do
 					local isSelected = if multi then selectedSet[option] == true else selected == option
-					local pill = LiquidGlass.CreatePill(option, merge(TAB_THEME, {
+					local pill = LiquidGlass.CreatePill(option, merge(OPTION_THEME, {
 						Name = "Option_" .. option,
 						Parent = list,
 						AnchorPoint = Vector2.zero,
 						Position = UDim2.fromOffset(0, 0),
 						Size = UDim2.new(1, 0, 0, optionHeight),
-						CornerRadius = 10,
+						CornerRadius = 8,
 						ContentPadding = OPTION_PADDING,
 						Shadow = NO_SHADOW,
-						Interaction = TUNED_INTERACTION,
+						Interaction = OPTION_INTERACTION,
 						onClick = function()
 							selectOption(option)
 						end,
@@ -1745,7 +2031,8 @@ function Framework.CreateWindow(self, options)
 					pill:GetFrame().LayoutOrder = index
 					local pillLabel = findLabel(pill, "PillLabel")
 					if pillLabel then
-						pillLabel.TextColor3 = if isSelected then COLORS.Selected else COLORS.Text
+						pillLabel.TextColor3 = if isSelected then COLORS.Accent else COLORS.Text
+						pillLabel.TextXAlignment = Enum.TextXAlignment.Left
 						pillLabel.TextTruncate = Enum.TextTruncate.AtEnd
 					end
 					optionRows[index] = { pill = pill, label = pillLabel, option = option }
@@ -1761,7 +2048,7 @@ function Framework.CreateWindow(self, options)
 						if popup and pointInFrame(popup:GetFrame(), point) then
 							return
 						end
-						closePopup()
+						closePopup(false)
 					end,
 					onPress = function(input)
 						local point = pointerFromInput(input)
@@ -1773,14 +2060,19 @@ function Framework.CreateWindow(self, options)
 						if header and pointInFrame(header:GetFrame(), point) then
 							return
 						end
-						closePopup()
+						closePopup(false)
 					end,
 				}
+
+				-- Fade the menu in and slide it down a few pixels.
+				rotateChevron(true)
+				popupFadeTween = tweenProperty(group, 0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out, { GroupTransparency = 0 })
+				popupMoveTween = tweenProperty(group, 0.26, Enum.EasingStyle.Quint, Enum.EasingDirection.Out, { Position = UDim2.fromOffset(x, y) })
 			end
 
 			local function togglePopup()
 				if popup then
-					closePopup()
+					closePopup(false)
 				else
 					buildPopup()
 				end
@@ -1788,13 +2080,14 @@ function Framework.CreateWindow(self, options)
 
 			header = LiquidGlass.CreateButton(displayText(), function()
 				togglePopup()
-			end, merge(PURPLE_THEME, {
+			end, merge(BUTTON_THEME, {
 				Name = "Dropdown_" .. name,
 				Parent = row,
 				AnchorPoint = RIGHT_ANCHOR,
 				Position = RIGHT_POSITION,
-				Size = UDim2.fromOffset(220, 40),
-				CornerRadius = 14,
+				Size = UDim2.fromOffset(220, 38),
+				CornerRadius = 10,
+				ContentPadding = { Left = 12, Right = 10, Top = 6, Bottom = 6 },
 				Shadow = NO_SHADOW,
 				Interaction = CONTROL_INTERACTION,
 			}))
@@ -1804,6 +2097,31 @@ function Framework.CreateWindow(self, options)
 				headerLabel.TextXAlignment = Enum.TextXAlignment.Left
 				headerLabel.TextTruncate = Enum.TextTruncate.AtEnd
 				headerLabel.TextSize = 13
+				headerLabel.Size = UDim2.new(1, -18, 1, 0)
+			end
+			-- A small chevron on the right side of the header. It turns over when
+			-- the menu opens.
+			local headerContent = header:GetContentFrame()
+			chevron = create("Frame", {
+				Name = "Chevron",
+				AnchorPoint = Vector2.new(1, 0.5),
+				Position = UDim2.new(1, 0, 0.5, 0),
+				Size = UDim2.fromOffset(12, 12),
+				BackgroundTransparency = 1,
+				ZIndex = 5,
+				Parent = headerContent,
+			})
+			for _, side in ipairs({ { 0.28, 45 }, { 0.72, -45 } }) do
+				create("Frame", {
+					AnchorPoint = Vector2.new(0.5, 0.5),
+					Position = UDim2.fromScale(side[1], 0.48),
+					Size = UDim2.fromOffset(2, 7),
+					BackgroundColor3 = COLORS.TextSoft,
+					BackgroundTransparency = 0.1,
+					BorderSizePixel = 0,
+					Rotation = side[2],
+					Parent = chevron,
+				})
 			end
 
 			control = {}
@@ -1845,7 +2163,7 @@ function Framework.CreateWindow(self, options)
 			end
 			function control:Destroy()
 				if activeDropdown and activeDropdown.control == control then
-					closePopup()
+					closePopup(true)
 				end
 				if flag and flagControls[flag] == control then
 					flagControls[flag] = nil
@@ -1870,17 +2188,46 @@ function Framework.CreateWindow(self, options)
 			local row = addRow(44, "InputRow")
 			addRowLabel(row, name)
 
-			local input = LiquidGlass.new(merge(CONTROL_THEME, {
+			local input = LiquidGlass.new(merge(FIELD_THEME, {
 				Name = "Input_" .. name,
 				Parent = row,
 				AnchorPoint = RIGHT_ANCHOR,
 				Position = RIGHT_POSITION,
-				Size = UDim2.fromOffset(220, 40),
-				CornerRadius = 12,
+				Size = UDim2.fromOffset(220, 38),
+				CornerRadius = 10,
+				ContentPadding = { Left = 12, Right = 12, Top = 6, Bottom = 6 },
 				Shadow = NO_SHADOW,
 				Interaction = interaction(1, 1),
 			}))
 			trackElement(input)
+			local inputFrame = input:GetFrame()
+
+			-- Focus ring: a thin blue line that fades in while the box has focus.
+			local focusRing = create("Frame", {
+				Name = "FocusRing",
+				Size = UDim2.fromScale(1, 1),
+				Position = UDim2.fromScale(0, 0),
+				BackgroundTransparency = 1,
+				ZIndex = 150,
+				Parent = inputFrame,
+			})
+			create("UICorner", { CornerRadius = UDim.new(0, 11) }).Parent = focusRing
+			local ringStroke = create("UIStroke", {
+				ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+				Color = COLORS.Accent,
+				Thickness = 1.5,
+				Transparency = 1,
+			})
+			ringStroke.Parent = focusRing
+			local ringTween = nil
+			local function setFocused(focused)
+				if ringTween then
+					ringTween:Cancel()
+				end
+				ringTween = tweenProperty(ringStroke, if focused then 0.18 else 0.24, Enum.EasingStyle.Quad, Enum.EasingDirection.Out, {
+					Transparency = if focused then 0.25 else 1,
+				})
+			end
 
 			local inputContent = create("Frame", { Name = "InputContent", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1 })
 			local box = create("TextBox", {
@@ -1901,7 +2248,7 @@ function Framework.CreateWindow(self, options)
 			})
 			input:SetContent(inputContent)
 
-			local handler = input:GetFrame():FindFirstChild("InputHandler")
+			local handler = inputFrame:FindFirstChild("InputHandler")
 			if handler then
 				handler.InputBegan:Connect(function(inputObject)
 					if inputObject.UserInputType == Enum.UserInputType.MouseButton1 or inputObject.UserInputType == Enum.UserInputType.Touch then
@@ -1924,7 +2271,11 @@ function Framework.CreateWindow(self, options)
 					config.Callback(text)
 				end
 			end
+			box.Focused:Connect(function()
+				setFocused(true)
+			end)
 			box.FocusLost:Connect(function()
+				setFocused(false)
 				commit()
 			end)
 
@@ -1946,6 +2297,9 @@ function Framework.CreateWindow(self, options)
 			function control:Destroy()
 				if flag and flagControls[flag] == control then
 					flagControls[flag] = nil
+				end
+				if ringTween then
+					ringTween:Cancel()
 				end
 				input:Destroy()
 				row:Destroy()
@@ -1969,6 +2323,7 @@ function Framework.CreateWindow(self, options)
 
 			local control
 			local button = nil
+			local colorTween = nil
 			local function keyText()
 				if key ~= nil then
 					return tostring(key.Name)
@@ -1976,11 +2331,29 @@ function Framework.CreateWindow(self, options)
 				return "None"
 			end
 
+			-- Fade the button text between colors: blue while listening, white for a
+			-- set key, gray when empty.
+			local function tintLabel(label, color, animate)
+				if not label then
+					return
+				end
+				if colorTween then
+					colorTween:Cancel()
+					colorTween = nil
+				end
+				if animate then
+					colorTween = tweenProperty(label, 0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out, { TextColor3 = color })
+				else
+					label.TextColor3 = color
+				end
+			end
+
 			local function apply(silent)
 				if button then
 					local label = findLabel(button, "ButtonLabel")
 					if label then
 						label.Text = keyText()
+						tintLabel(label, if key ~= nil then COLORS.Text else COLORS.TextSoft, true)
 					end
 				end
 				if flag then
@@ -2004,14 +2377,15 @@ function Framework.CreateWindow(self, options)
 				local label = findLabel(button, "ButtonLabel")
 				if label then
 					label.Text = "Press a key..."
+					tintLabel(label, COLORS.Accent, true)
 				end
-			end, merge(PINK_THEME, {
+			end, merge(BUTTON_THEME, {
 				Name = "Keybind_" .. name,
 				Parent = row,
 				AnchorPoint = RIGHT_ANCHOR,
 				Position = RIGHT_POSITION,
-				Size = UDim2.fromOffset(140, 36),
-				CornerRadius = 14,
+				Size = UDim2.fromOffset(140, 34),
+				CornerRadius = 10,
 				Shadow = NO_SHADOW,
 				Interaction = CONTROL_INTERACTION,
 			}))
@@ -2020,6 +2394,7 @@ function Framework.CreateWindow(self, options)
 			if buttonLabel then
 				buttonLabel.TextSize = 13
 				buttonLabel.TextTruncate = Enum.TextTruncate.AtEnd
+				buttonLabel.TextColor3 = if key ~= nil then COLORS.Text else COLORS.TextSoft
 			end
 
 			control = {}
@@ -2065,6 +2440,10 @@ function Framework.CreateWindow(self, options)
 				if flag and flagControls[flag] == control then
 					flagControls[flag] = nil
 				end
+				if colorTween then
+					colorTween:Cancel()
+					colorTween = nil
+				end
 				button:Destroy()
 				row:Destroy()
 			end
@@ -2079,7 +2458,7 @@ function Framework.CreateWindow(self, options)
 		table.insert(self._tabs, tab)
 		layoutTabBar()
 		if #self._tabs == 1 then
-			self:SelectTab(tab)
+			applyTab(tab, false)
 		end
 		return tab
 	end
@@ -2087,11 +2466,17 @@ function Framework.CreateWindow(self, options)
 	-- Window public methods ---------------------------------------------------------
 	function window:SetVisible(visible)
 		visible = visible == true
+		if self._destroyed or visible == self._visible then
+			return
+		end
 		self._visible = visible
-		scaler.Visible = visible
-		if not visible then
+		animToken += 1
+		local token = animToken
+		if visible then
+			playOpen(token, false)
+		else
 			if activeDropdown and activeDropdown.window == self then
-				activeDropdown.close()
+				activeDropdown.close(true)
 			end
 			-- Clear hover and press state so no control stays lit while hidden.
 			for _, element in ipairs(self._elements) do
@@ -2099,6 +2484,7 @@ function Framework.CreateWindow(self, options)
 					element:ClearInteractionState()
 				end
 			end
+			playClose(token, nil)
 		end
 	end
 
@@ -2110,13 +2496,46 @@ function Framework.CreateWindow(self, options)
 		self:SetVisible(not self._visible)
 	end
 
+	-- The X button fades the window out, then destroys it.
+	function window:_closeAndDestroy()
+		if self._destroyed or not self._visible then
+			return
+		end
+		self._visible = false
+		animToken += 1
+		local token = animToken
+		if activeDropdown and activeDropdown.window == self then
+			activeDropdown.close(true)
+		end
+		for _, element in ipairs(self._elements) do
+			if element.ClearInteractionState then
+				element:ClearInteractionState()
+			end
+		end
+		playClose(token, function()
+			if not self._destroyed then
+				self:Destroy()
+			end
+		end)
+	end
+
 	function window:Destroy()
 		if self._destroyed then
 			return
 		end
 		self._destroyed = true
+		self._visible = false
+		animToken += 1
+		if scaleTween then
+			scaleTween:Cancel()
+			scaleTween = nil
+		end
+		if curtainTween then
+			curtainTween:Cancel()
+			curtainTween = nil
+		end
 		if activeDropdown and activeDropdown.window == self then
-			activeDropdown.close()
+			activeDropdown.close(true)
 		end
 		for _, control in ipairs(self._controls) do
 			if control.Destroy then
@@ -2151,6 +2570,10 @@ function Framework.CreateWindow(self, options)
 			end
 		end
 	end
+
+	-- Fade and scale the window in when it is created.
+	animToken += 1
+	playOpen(animToken, false)
 
 	return window
 end

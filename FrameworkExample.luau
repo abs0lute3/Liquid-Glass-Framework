@@ -60,7 +60,7 @@ end)()
 
 local window = Framework:CreateWindow({
 	Title = "Liquid Glass",
-	Subtitle = "Dark glass theme  |  press Right Shift to hide",
+	Subtitle = "Press Right Shift to hide",
 	Size = Vector2.new(720, 470),
 	ToggleKey = Enum.KeyCode.RightShift,
 })
@@ -69,11 +69,10 @@ local window = Framework:CreateWindow({
 
 local main = window:CreateTab("Main")
 
-main:CreateSection("Welcome")
-
+main:CreateSection("Overview")
 main:CreateParagraph({
-	Title = "A glass UI framework for Roblox scripts",
-	Content = "Every window, tab, and control is built from LiquidGlassPro glass elements, so the look stays the same.",
+	Title = "A glass UI kit for Roblox",
+	Content = "Windows, tabs, and controls drawn with Liquid Glass Pro. Drag the title bar to move the window.",
 })
 
 local clicks = 0
@@ -86,8 +85,8 @@ main:CreateButton({
 		clicks += 1
 		clickLabel:SetText("Button clicks: " .. clicks)
 		Framework:Notify({
-			Title = "Notification " .. clicks,
-			Text = "This card is a Liquid Glass element.",
+			Title = "Notification",
+			Text = "Sent from the Main tab.",
 			Duration = 3,
 		})
 	end,
@@ -102,7 +101,7 @@ main:CreateToggle({
 	Callback = function(on)
 		Framework:Notify({
 			Title = "Glass glow",
-			Text = if on then "Turned on" else "Turned off",
+			Text = if on then "On" else "Off",
 			Duration = 2,
 		})
 	end,
@@ -140,9 +139,9 @@ controls:CreateButton({
 		Framework:SetFlag("Preset", "Default")
 		Framework:SetFlag("Features", { "Frost", "Refraction" })
 		Framework:Notify({
-			Title = "Values reset",
-			Text = "All demo flags are back to their defaults.",
-			Duration = 3,
+			Title = "Reset",
+			Text = "Default values restored.",
+			Duration = 2,
 		})
 	end,
 })
@@ -184,7 +183,7 @@ controls:CreateDropdown({
 	Callback = function(values)
 		Framework:Notify({
 			Title = "Features",
-			Text = if #values > 0 then table.concat(values, ", ") else "None selected",
+			Text = if #values > 0 then table.concat(values, ", ") else "None",
 			Duration = 2,
 		})
 	end,
@@ -194,12 +193,12 @@ controls:CreateSection("Text and keys")
 
 controls:CreateInput({
 	Name = "Player name",
-	Placeholder = "Type a name...",
+	Placeholder = "Your name",
 	Default = "",
 	Flag = "Name",
 	Callback = function(text)
 		if text ~= "" then
-			Framework:Notify({ Title = "Input", Text = "Hello, " .. text .. "!", Duration = 2 })
+			Framework:Notify({ Title = "Hello", Text = text, Duration = 2 })
 		end
 	end,
 })
@@ -211,7 +210,7 @@ controls:CreateKeybind({
 	Callback = function(key)
 		Framework:Notify({
 			Title = "Keybind",
-			Text = if key then "Bound to " .. key.Name else "Unbound",
+			Text = if key then "Bound to " .. key.Name else "Cleared",
 			Duration = 2,
 		})
 	end,
@@ -221,17 +220,15 @@ controls:CreateKeybind({
 
 local about = window:CreateTab("About")
 
-about:CreateSection("About this framework")
-
+about:CreateSection("About")
 about:CreateParagraph({
 	Title = "Liquid Glass Framework v" .. Framework.Version,
-	Content = "Windows, tabs, buttons, toggles, sliders, dropdowns, inputs, keybinds, labels, sections, notifications, and flags, built on LiquidGlassPro v" .. Framework.LiquidGlass.VERSION .. ".",
+	Content = "Built on Liquid Glass Pro v" .. Framework.LiquidGlass.VERSION .. ".",
 })
-
 about:CreateDivider()
-about:CreateLabel("Right Shift: show or hide the window")
-about:CreateLabel("Drag the title bar to move the window")
-about:CreateLabel("Click X to close the window")
+about:CreateLabel("Right Shift: show or hide")
+about:CreateLabel("Drag the title bar to move")
+about:CreateLabel("Click × to close")
 
 about:CreateButton({
 	Name = "Print current flags",
@@ -250,7 +247,7 @@ about:CreateButton({
 			end
 			print("[Liquid Glass] " .. key .. " = " .. tostring(value))
 		end
-		Framework:Notify({ Title = "Flags", Text = #keys .. " values printed to the output.", Duration = 2 })
+		Framework:Notify({ Title = "Flags", Text = "Printed " .. #keys .. " values.", Duration = 2 })
 	end,
 })
 
@@ -258,8 +255,8 @@ about:CreateButton({
 
 Framework:Notify({
 	Title = "Welcome",
-	Text = "Open the Main and Controls tabs. Press Right Shift to hide the window.",
+	Text = "Press Right Shift to hide the window.",
 	Duration = 5,
 })
 
-print("[Liquid Glass Framework] Example window created")
+print("[Liquid Glass Framework] Window created")

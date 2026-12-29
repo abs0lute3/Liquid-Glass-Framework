@@ -3,7 +3,7 @@
 A Liquid Glass UI framework for Roblox scripts. It has two parts:
 
 - **`LiquidGlassFramework.luau`** - a full window and tab framework: buttons, toggles, sliders, dropdowns, inputs, keybinds, labels, sections, notifications, and flags.
-- **`LiquidGlassPro.luau`** - the glass component library under it. Windows, tabs, and controls are made from its glass elements, so the look stays the same: frosted glass, edge refraction, chromatic edge colors, a gradient border and glow that follow the mouse, and spring physics.
+- **`LiquidGlassPro.luau`** - the glass component library under it. Windows and pages are made from its glass elements: frosted glass, edge refraction, a subtle white rim, and spring physics.
 
 No images and no external assets.
 
@@ -14,7 +14,6 @@ No images and no external assets.
 | `LiquidGlassFramework.luau` | The window and tab UI framework (ModuleScript). |
 | `FrameworkExample.luau` | A full example window: 3 tabs with every control type. |
 | `LiquidGlassPro.luau` | The glass component library (ModuleScript). |
-| `Example.luau` | A demo screen that uses the library directly. |
 | `README.md` | This file. |
 
 ## Framework Quick Start
@@ -94,32 +93,32 @@ The loader checks the disk before GitHub. Remove old `LiquidGlassPro.luau` and `
 | `Framework:SetFlag(name, value)` | Write a flag value and update its control. |
 | `Framework:GetFlags()` | Get a copy of all flags. |
 | `Framework.LiquidGlass` | The `LiquidGlassPro` library table. |
-| `Framework.Version` | Framework version string (currently `1.1.0`). |
+| `Framework.Version` | Framework version string (currently `1.2.0`). |
 
 ### Window
 
 | Call | What it does |
 | --- | --- |
 | `window:CreateTab(name)` | Add a tab and return it. The first tab is selected. |
-| `window:SelectTab(tabOrName)` | Switch the visible tab. |
-| `window:SetVisible(visible)` / `window:Toggle()` / `window:IsVisible()` | Show, hide, or check the window. |
-| `window:Destroy()` | Close and remove the window. |
+| `window:SelectTab(tabOrName)` | Switch the visible tab with the slide animation. |
+| `window:SetVisible(visible)` / `window:Toggle()` / `window:IsVisible()` | Animate the window in or out, or check its state. |
+| `window:Destroy()` | Remove the window at once. |
 
-The window can be dragged by its title bar. The `X` button closes it. `ToggleKey` shows or hides it.
+The window can be dragged by its title bar. The `X` button plays a short close animation, then destroys the window. `ToggleKey` shows or hides it.
 
 ### Tab
 
 | Call | What it does |
 | --- | --- |
-| `tab:CreateSection(title)` | Section header with a line. |
+| `tab:CreateSection(title)` | Small gray section header. |
 | `tab:CreateDivider()` | Thin divider line. |
 | `tab:CreateLabel(text)` | Text label. Returns an object with `:SetText(text)`. |
 | `tab:CreateParagraph({ Title, Content })` | Bold title with wrapped text. Returns an object with `:Set({ Title, Content })`. |
-| `tab:CreateButton({ Name, ButtonText, Callback })` | Glass button row. |
-| `tab:CreateToggle({ Name, Default, Flag, Callback })` | Glass switch row. `Callback(value)`. |
-| `tab:CreateSlider({ Name, Min, Max, Default, Step, Suffix, Flag, Callback })` | Glass slider row. Drag it left and right. `Callback(value)`. |
-| `tab:CreateDropdown({ Name, Options, Default, Multi, Flag, Callback })` | Glass dropdown. Single choice gives a string. `Multi = true` gives a list of strings. `Callback(value)`. |
-| `tab:CreateInput({ Name, Placeholder, Default, Flag, Callback })` | Glass text box. `Callback(text)` runs when the box loses focus. |
+| `tab:CreateButton({ Name, ButtonText, Callback })` | Gray glass button row. |
+| `tab:CreateToggle({ Name, Default, Flag, Callback })` | Switch row. `Callback(value)`. |
+| `tab:CreateSlider({ Name, Min, Max, Default, Step, Suffix, Flag, Callback })` | Slider row. Drag it left and right. `Callback(value)`. |
+| `tab:CreateDropdown({ Name, Options, Default, Multi, Flag, Callback })` | Dropdown row. Single choice gives a string. `Multi = true` gives a list of strings. `Callback(value)`. |
+| `tab:CreateInput({ Name, Placeholder, Default, Flag, Callback })` | Text box. `Callback(text)` runs when the box loses focus. |
 | `tab:CreateKeybind({ Name, Default, Flag, Callback })` | Key bind row. Click it, then press a key. Backspace or Delete clears it. Escape cancels. `Callback(keyCode)`. |
 | `tab:Select()` | Switch to this tab. |
 
@@ -133,33 +132,59 @@ Add `Flag = "MyFlag"` to any control. The value is stored in the shared flag tab
 
 ### Look
 
-The framework uses a dark glass theme on a black window:
+The framework uses a clean dark theme on a black window. The glass is neutral gray, and color shows only where it has a meaning:
 
-- The whole window sits on a solid black rounded backdrop (`Color3.fromRGB(2, 3, 5)`) with a thin light outline. A 10 px edge of black shows around the glass pieces.
-- The title bar is one dark glass toolbar built from the `Toolbar` preset, with the title, the subtitle, and a pink 40x40 round `X` button.
-- Tabs are dark glass pills in a row. The active tab is brighter, with an accent inner glow and a short light underline. When there are many tabs or the window is small, the pills shrink and the tab text is cut with `...` so they stay inside the window.
+- The whole window sits on a solid black rounded backdrop (`Color3.fromRGB(0, 0, 0)`) with a thin light outline. A 10 px edge of black shows around the glass pieces.
+- The title bar is one dark glass toolbar built from the `Toolbar` preset, with the title, the subtitle, and a neutral round `×` button.
+- Tabs are one dark glass track split into equal segments, like a segmented control. The active tab has a soft white thumb under it. When there are many tabs, the segments get narrower and the tab text is cut with `...`.
 - Each tab page is one dark glass panel built from the `Panel` preset that holds its controls. Long pages scroll with a thin scroll bar.
-- Buttons, toggles, sliders, dropdowns, inputs, keybinds, and notifications are separate dark glass elements. Text is light so it stays readable on the dark glass.
+- Buttons, dropdowns, inputs, and keybinds are gray glass elements. Text is light so it stays readable.
+- Toggles are iOS-style switches: the track turns green when on, and the white knob slides across.
+- Sliders are a bare track with a white fill and knob. The value shows at the right in gray.
+- Dropdowns have a small chevron that turns over when the list opens. The list is a dark glass menu that fades in and slides down.
+- Inputs are glass fields with a thin blue focus ring while you type.
+- Section headers are small gray text. There are no colored underline lines or glow strips.
 - Paragraph rows and notifications grow with their text, so text is not cut off. A drop-down list with many options scrolls inside its popup.
+- Notifications are dark glass cards in the top right corner.
+
+### Animations
+
+Every animation is short and uses an ease-out curve, so it feels smooth and calm like the animations in Apple interfaces:
+
+- **Window**: fades in from black while it scales up from 96% to 100% (the scale takes 0.42 s, quint ease-out; the fade takes 0.3 s). Hiding fades it back to black and scales it to 97% in 0.18 s. The `×` button fades the window out, then destroys it. If you show the window again during a hide or close, the new animation wins.
+- **Tabs**: the white thumb slides and resizes to the new segment (0.34 s, quint ease-out). Unselected labels lighten on hover. The new page fades in over 0.24 s.
+- **Switch**: the knob slides across with a 0.32 s quint ease-out. The track fades from gray to green in 0.24 s.
+- **Slider**: the knob grows from 16 to 20 px while you drag, and shrinks back when you let go.
+- **Dropdown**: the chevron turns 180 degrees in 0.26 s. The menu fades in and slides down 4 px. It fades out and lifts 4 px when it closes.
+- **Input**: the blue focus ring fades in when the box gets focus and fades out when it loses focus.
+- **Keybind**: the button text fades to blue while it waits for a key (0.16 s), then to white when a key is set or gray when the bind is empty.
+- **Notifications**: slide in from the right (0.42 s) while they fade in (0.3 s). When they close, they slide right (0.22 s) and fade out (0.18 s).
+- **Glass controls**: scale up a little on hover (1.02) and down on press (0.96) with spring physics.
+- **Close button**: scales up on hover and down on press.
 
 Visibility and hover fixes:
 
-- The content of a control no longer slides when the mouse moves over it. Content follow is off by default in `LiquidGlassPro` (`ElasticFollow = false`), and framework elements set `FollowIntensity = 0`.
+- The content of a control does not slide when the mouse moves over it. Content follow is off by default in `LiquidGlassPro` (`ElasticFollow = false`), and framework elements set `FollowIntensity = 0`.
 - When content follow is turned on, the offset is clamped to 10% of the smallest side (at most 12 px). Framework controls also turn off elastic movement, so they only scale a little on hover (1.02) and do not move from their slot.
 - Refraction layers clear when the mouse leaves an element.
 - Large panels keep refraction with 2 layers. Controls skip refraction and chromatic split, so their text stays sharp.
 - Hiding the window clears hover and press state on its elements, so no control stays lit.
-- The drop-down list closes when you scroll the page or use the mouse wheel outside the list.
 
 No shadow boxes are used. Every framework element sets `Shadow = { Enabled = false }`, so LiquidGlassPro draws no shadow layer behind the glass. The framework needs `LiquidGlassPro.luau` version `2.0.1` or newer.
+
+### Version 1.2.0 changes
+
+- Added animations for the window, tabs, switches, sliders, dropdowns, inputs, keybinds, notifications, and the close button.
+- New clean dark theme: neutral gray glass, segmented tab bar, iOS-style switch, bare slider, chevron dropdown, focus ring, and small gray section headers.
+- Removed the old `Example.luau` demo screen. `FrameworkExample.luau` is the example.
 
 ## What the example shows
 
 `FrameworkExample.luau` creates a window with three tabs:
 
-- **Main**: a paragraph, a button that sends a notification, a toggle, a slider, and a dropdown.
-- **Controls**: a reset button, toggles, sliders, a multi-select dropdown, an input box, and a keybind.
-- **About**: labels, paragraphs, a divider, and a button that prints all flag values.
+- **Main**: a paragraph, a button that sends a notification, a switch, a slider, and a dropdown.
+- **Controls**: a reset button, a switch, sliders, a multi-select dropdown, an input box, and a keybind.
+- **About**: labels, a paragraph, a divider, and a button that prints all flag values.
 
 ## Component Library (LiquidGlassPro)
 
@@ -168,7 +193,7 @@ No shadow boxes are used. Every framework element sets `Shadow = { Enabled = fal
 - **Edge refraction** - layered edge frames simulate light bending at the glass rim.
 - **Chromatic aberration** - red, green, and blue edge layers split at the border.
 - **Frosted glass** - stacked tint, noise, and gradient layers simulate blur.
-- **Dynamic border and glow** - the border gradient and hover glow follow the mouse.
+- **Dynamic border** - a thin gradient rim follows the mouse.
 - **Spring animation** - hover scale, press squash, and elastic follow use spring physics.
 - **8 presets** - `Default`, `Button`, `Card`, `Pill`, `StatusBadge`, `Panel`, `Modal`, `Toolbar`.
 - **6 factory methods** - `CreateButton`, `CreateCard`, `CreatePill`, `CreatePanel`, `CreateModal`, `CreateStatusBadge`.
@@ -254,7 +279,7 @@ LiquidGlass.new({
 
 ### Component notes
 
-- The invisible `InputHandler` of each glass element sits on top of its content, so a click anywhere on the element calls its `onClick`. For a row of separate controls, create separate glass elements as `Example.luau` does. The framework handles this for you.
+- The invisible `InputHandler` of each glass element sits on top of its content, so a click anywhere on the element calls its `onClick`. For a row of separate controls, create separate glass elements as the framework does. The framework handles this for you.
 - Glass elements connect to `RunService.Heartbeat` for spring updates. Call `Destroy()` when you remove the screen.
 - Presets live in `LiquidGlass.Presets`. Merge them with your own overrides.
 - `ContentPadding` sets the inner padding of the content frame. The default is 12 left and right, 8 top and bottom. Use a smaller padding for full-width content.
@@ -268,4 +293,4 @@ LiquidGlass.new({
 
 ## Credits
 
-`LiquidGlassPro.luau` is based on the Liquid Glass UI library by [alexkkork](https://github.com/alexkkork/liquid-glass-luau). This repository ships a fixed build, a full window and tab framework, and runnable examples.
+`LiquidGlassPro.luau` is based on the Liquid Glass UI library by [alexkkork](https://github.com/alexkkork/liquid-glass-luau). This repository ships a fixed build, a full window and tab framework, and a runnable example.
