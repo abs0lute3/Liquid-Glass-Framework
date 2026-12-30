@@ -2,16 +2,18 @@
     Liquid Glass Framework
     A window and tab UI framework for Roblox scripts, built on LiquidGlassPro.luau.
 
-    Usage (Roblox Studio):
+    Usage (executor):
+      local Framework = loadstring(game:HttpGet("https://raw.githubusercontent.com/abs0lute3/Liquid-Glass-Framework/main/LiquidGlassFramework.luau"))()
+
+      This loads LiquidGlassPro.luau by itself, from disk first, then from GitHub.
+
+    Usage (LocalScript, optional):
       1. Put LiquidGlassPro.luau and LiquidGlassFramework.luau in ReplicatedStorage as ModuleScripts.
       2. In a LocalScript:
            local Framework = require(game:GetService("ReplicatedStorage"):WaitForChild("LiquidGlassFramework"))
            local Window = Framework:CreateWindow({ Title = "My Panel", Subtitle = "Demo" })
            local Tab = Window:CreateTab("Main")
            Tab:CreateButton({ Name = "Click me", Callback = function() print("hi") end })
-
-    Usage (executor):
-      local Framework = loadstring(game:HttpGet("https://raw.githubusercontent.com/abs0lute3/Liquid-Glass-Framework/main/LiquidGlassFramework.luau"))()
 
     Framework API:
       Framework:CreateWindow({ Title, Subtitle, Size, ToggleKey, Parent, OnClose }) -> Window
@@ -51,32 +53,7 @@
 local LIBRARY_URL = "https://raw.githubusercontent.com/abs0lute3/Liquid-Glass-Framework/main/LiquidGlassPro.luau"
 
 local LiquidGlass = (function()
-	-- Roblox Studio: a ModuleScript in ReplicatedStorage.
-	local ok, replicatedStorage = pcall(function()
-		return game:GetService("ReplicatedStorage")
-	end)
-	if ok and replicatedStorage then
-		local module = replicatedStorage:FindFirstChild("LiquidGlassPro")
-		if module and module:IsA("ModuleScript") then
-			local loaded, result = pcall(require, module)
-			if loaded and type(result) == "table" then
-				return result
-			end
-		end
-	end
-
-	-- Roblox Studio: a ModuleScript next to this one.
-	local siblingOk, sibling = pcall(function()
-		return script.Parent:FindFirstChild("LiquidGlassPro")
-	end)
-	if siblingOk and sibling and sibling:IsA("ModuleScript") then
-		local loaded, result = pcall(require, sibling)
-		if loaded and type(result) == "table" then
-			return result
-		end
-	end
-
-	-- Executor: load LiquidGlassPro.luau from disk or from GitHub.
+	-- Executor: load LiquidGlassPro.luau from disk, then from GitHub.
 	local compile = loadstring or load
 	if compile then
 		local readOk, read = pcall(function()
@@ -107,7 +84,32 @@ local LiquidGlass = (function()
 		end
 	end
 
-	error("[LiquidGlassFramework] LiquidGlassPro not found. In Studio, add LiquidGlassPro.luau to ReplicatedStorage as a ModuleScript. In an executor, run LiquidGlassFramework.luau from the folder that holds LiquidGlassPro.luau.")
+	-- LocalScript use: a ModuleScript in ReplicatedStorage.
+	local ok, replicatedStorage = pcall(function()
+		return game:GetService("ReplicatedStorage")
+	end)
+	if ok and replicatedStorage then
+		local module = replicatedStorage:FindFirstChild("LiquidGlassPro")
+		if module and module:IsA("ModuleScript") then
+			local loaded, result = pcall(require, module)
+			if loaded and type(result) == "table" then
+				return result
+			end
+		end
+	end
+
+	-- LocalScript use: a ModuleScript next to this one.
+	local siblingOk, sibling = pcall(function()
+		return script.Parent:FindFirstChild("LiquidGlassPro")
+	end)
+	if siblingOk and sibling and sibling:IsA("ModuleScript") then
+		local loaded, result = pcall(require, sibling)
+		if loaded and type(result) == "table" then
+			return result
+		end
+	end
+
+	error("[LiquidGlassFramework] LiquidGlassPro not found. In an executor, put LiquidGlassPro.luau next to this script, or allow readfile or HttpGet to GitHub. In a LocalScript, add LiquidGlassPro.luau to ReplicatedStorage as a ModuleScript.")
 end)()
 
 local Players = game:GetService("Players")

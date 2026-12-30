@@ -11,25 +11,17 @@ No images and no external assets.
 
 | File | What it is |
 | --- | --- |
-| `LiquidGlassFramework.luau` | The window and tab UI framework (ModuleScript). |
-| `FrameworkExample.luau` | A full example window: 3 tabs with every control type. |
-| `LiquidGlassPro.luau` | The glass component library (ModuleScript). |
+| `LiquidGlassFramework.luau` | The window and tab UI framework. Loads `LiquidGlassPro.luau` by itself. |
+| `FrameworkExample.luau` | A full example window: 3 tabs with every control type. Run it in an executor (or as an optional LocalScript). |
+| `LiquidGlassPro.luau` | The glass component library under it. |
 | `README.md` | This file. |
 
 ## Framework Quick Start
 
-### Roblox Studio
-
-1. Put `LiquidGlassPro.luau` in `ReplicatedStorage` as a `ModuleScript` named `LiquidGlassPro`.
-2. Put `LiquidGlassFramework.luau` in `ReplicatedStorage` as a `ModuleScript` named `LiquidGlassFramework`.
-3. Put `FrameworkExample.luau` in `StarterPlayerScripts` as a `LocalScript`, or use the minimal script below.
-4. Press **Play**.
-
-### Minimal script
+### Executors
 
 ```lua
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local Framework = require(ReplicatedStorage:WaitForChild("LiquidGlassFramework"))
+local Framework = loadstring(game:HttpGet("https://raw.githubusercontent.com/abs0lute3/Liquid-Glass-Framework/main/LiquidGlassFramework.luau"))()
 
 local window = Framework:CreateWindow({
 	Title = "My Panel",
@@ -69,17 +61,28 @@ main:CreateSlider({
 })
 ```
 
-### Executors
-
-```lua
-local Framework = loadstring(game:HttpGet("https://raw.githubusercontent.com/abs0lute3/Liquid-Glass-Framework/main/LiquidGlassFramework.luau"))()
-```
-
-`LiquidGlassFramework.luau` loads `LiquidGlassPro.luau` by itself: from `ReplicatedStorage`, from a sibling `ModuleScript`, from `LiquidGlassPro.luau` on disk, or from this repository on GitHub. `FrameworkExample.luau` loads `LiquidGlassFramework.luau` the same way.
+`LiquidGlassFramework.luau` loads `LiquidGlassPro.luau` by itself: from `LiquidGlassPro.luau` on disk, then from this repository on GitHub. `FrameworkExample.luau` loads `LiquidGlassFramework.luau` the same way. As a LocalScript, the loaders use `ReplicatedStorage` or a sibling `ModuleScript` instead.
 
 Or keep `LiquidGlassPro.luau`, `LiquidGlassFramework.luau`, and `FrameworkExample.luau` in one folder and run `FrameworkExample.luau`.
 
 The loader checks the disk before GitHub. Remove old `LiquidGlassPro.luau` and `LiquidGlassFramework.luau` files from your executor folder so it loads the current versions.
+
+### LocalScript (optional)
+
+1. Put `LiquidGlassPro.luau` in `ReplicatedStorage` as a `ModuleScript` named `LiquidGlassPro`.
+2. Put `LiquidGlassFramework.luau` in `ReplicatedStorage` as a `ModuleScript` named `LiquidGlassFramework`.
+3. Use this script in a `LocalScript`:
+
+```lua
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Framework = require(ReplicatedStorage:WaitForChild("LiquidGlassFramework"))
+
+local window = Framework:CreateWindow({ Title = "My Panel", Subtitle = "Demo" })
+local main = window:CreateTab("Main")
+main:CreateButton({ Name = "Click me", Callback = function() print("hi") end })
+```
+
+Or put `FrameworkExample.luau` in `StarterPlayerScripts` as a `LocalScript` to see every control.
 
 ## Framework API
 
@@ -201,10 +204,22 @@ No shadow boxes are used. Every framework element sets `Shadow = { Enabled = fal
 
 ### Minimal component script
 
+Direct executor load:
+
+```lua
+local LiquidGlass = loadstring(game:HttpGet("https://raw.githubusercontent.com/abs0lute3/Liquid-Glass-Framework/main/LiquidGlassPro.luau"))()
+```
+
+Or, in a LocalScript, require the `ModuleScript`:
+
 ```lua
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local LiquidGlass = require(ReplicatedStorage:WaitForChild("LiquidGlassPro"))
+```
 
+Then create an element:
+
+```lua
 local screenGui = Instance.new("ScreenGui")
 screenGui.Parent = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
 
@@ -214,12 +229,6 @@ end, {
 	Parent = screenGui,
 	Position = UDim2.fromScale(0.5, 0.5),
 })
-```
-
-Direct executor load:
-
-```lua
-local LiquidGlass = loadstring(game:HttpGet("https://raw.githubusercontent.com/abs0lute3/Liquid-Glass-Framework/main/LiquidGlassPro.luau"))()
 ```
 
 ### Component API

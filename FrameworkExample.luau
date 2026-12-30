@@ -7,23 +7,18 @@
       - sections, labels, paragraphs, divider
       - notifications and flags
 
-    How to run in Roblox Studio:
-      1. Put LiquidGlassPro.luau and LiquidGlassFramework.luau in ReplicatedStorage as ModuleScripts.
-      2. Put this file in StarterPlayerScripts as a LocalScript.
-      3. Press Play. Press Right Shift to show or hide the window.
-
     How to run in an executor:
       Keep LiquidGlassPro.luau, LiquidGlassFramework.luau, and this file in the same folder, then run this file.
       If the files are not on disk, this script loads LiquidGlassFramework.luau from GitHub.
+      Press Right Shift to show or hide the window.
+
+    How to run as a LocalScript (optional):
+      1. Put LiquidGlassPro.luau and LiquidGlassFramework.luau in ReplicatedStorage as ModuleScripts.
+      2. Put this file in StarterPlayerScripts as a LocalScript.
 ]]
 
 local Framework = (function()
-	local replicatedStorage = game:GetService("ReplicatedStorage")
-	local module = replicatedStorage:FindFirstChild("LiquidGlassFramework")
-	if module and module:IsA("ModuleScript") then
-		return require(module)
-	end
-
+	-- Executor: load LiquidGlassFramework.luau from disk, then from GitHub.
 	local compile = loadstring or load
 	if compile then
 		local readOk, read = pcall(function()
@@ -41,7 +36,6 @@ local Framework = (function()
 			end
 		end
 
-		-- Executor: load LiquidGlassFramework.luau from GitHub.
 		local fetchOk, source = pcall(function()
 			return game:HttpGet("https://raw.githubusercontent.com/abs0lute3/Liquid-Glass-Framework/main/LiquidGlassFramework.luau")
 		end)
@@ -55,7 +49,14 @@ local Framework = (function()
 		end
 	end
 
-	error("LiquidGlassFramework not found. In Studio, put LiquidGlassFramework.luau and LiquidGlassPro.luau in ReplicatedStorage as ModuleScripts. In an executor, keep LiquidGlassFramework.luau in the same folder as LiquidGlassPro.luau.")
+	-- LocalScript use: a ModuleScript in ReplicatedStorage.
+	local replicatedStorage = game:GetService("ReplicatedStorage")
+	local module = replicatedStorage:FindFirstChild("LiquidGlassFramework")
+	if module and module:IsA("ModuleScript") then
+		return require(module)
+	end
+
+	error("LiquidGlassFramework not found. In an executor, keep LiquidGlassFramework.luau and LiquidGlassPro.luau in the same folder as this script, or allow readfile or HttpGet to GitHub. In a LocalScript, put both in ReplicatedStorage as ModuleScripts.")
 end)()
 
 local window = Framework:CreateWindow({
